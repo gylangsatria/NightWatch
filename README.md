@@ -1,0 +1,110 @@
+# NightWatch
+
+Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondisi **host** (bukan hanya container) — log, proses, jaringan, sejarah shell, dan paket — melalui antarmuka Flask ber-UI Tailwind CSS.
+
+`logcollector.py` mengumpulkan data dari alat/berkas bawaan Linux dan di-serve via Flask. Seluruh antarmuka dapat berjalan lokal atau di dalam Docker.
+
+---
+
+## Fitur & sumber data
+
+| Halaman | Data yang ditampilkan | Sumber |
+| --- | --- | --- |
+| Dashboard | hostname, kernel, uptime, sesi aktif, login terakhir, percobaan login gagal, service gagal, penggunaan disk | `hostname`, `uname`, `uptime`, `who`, `last`, `lastb`, `systemctl`, `df` |
+| Authentication | journal ssh/sshd/sudo/logind + `/var/log/auth.log` | `journalctl`, `/var/log/auth.log` |
+| Syslog | error journal + kernel dmesg | `journalctl -p err`, `dmesg -T` |
+| Network | port listening, koneksi established, file terbuka | `ss`, `lsof` |
+| Processes | top CPU, top memori, proses user | `ps aux` |
+| Audit | ringkasan aureport, execve, login | `aureport`, `ausearch` (butuh auditd di host) |
+| Shell History | `bash`, `zsh`, dan `fish` untuk semua user | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
+| Packages | aktivitas dpkg & apt | `/var/log/dpkg.log`, `/var/log/apt/history.log` |
+| Search | kata kunci lintas sumber (journal, auth.log, seluruh history) | `journalctl -g`, `auth.log`, shell history |
+
+Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`.
+
+---
+
+## Persyaratan
+
+- Python 3.12+ (bila berjalan lokal)
+- Linux dengan penunjang: `journalctl` (systemd), `ps`, `ss`, `who`, `last`, `df`
+- Docker + Docker Compose (opsional, untuk mode container)
+
+---
+
+## Menjalankan secara lokal
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py
+# buka http://127.0.0.1:5000
+```
+
+Semua perintah berjalan tanpa `sudo` bila user sudah `root`. Bila bukan root, perintah yang butuh akses (mis. `lastb`, `dmesg`) otomatis memakai `sudo -n` — pastikan user memiliki hak tanpa kata sandi (`sudo` non-interactive).
+
+---
+
+## Menjalankan dengan Docker (lihat kondisi HOST)
+
+`docker-compose.yml` terkonfigurasi agar container membaca resource host, bukan hanya isi container:
+
+```bash
+docker compose up -d --build
+# buka http://<IP-host>:5000
+```
+
+Yang dibagikan/tambahan pada container:
+
+- `pid: "host"` — `ps`/`lsof` melihat proses host (lewat `/proc` host).
+- `network_mode: "host"` — `ss`/`lsof` melihat socket & koneksi host. Karena itu tidak ada `ports:` di compose; port `5000` dipakai langsung di host.
+- Mount read-only: `/var/log` (journal, auth.log, dpkg/apt, wtmp/btmp), `/etc/passwd`+`/etc/group` (resolve nama user), `/etc/hostname`, `/etc/machine-id`, `/run/log/journal`, `/run/systemd/journal`, `/var/run/utmp`, history root, `/home` (sebagai `/host_home`), dan `/:` (sebagai `/hostfs`).
+- `cap_add: SYS_PTRACE, SYSLOG` + `seccomp=unconfined` — izin baca `dmesg` dan proses lain.
+
+## Mode container vs host
+
+| Aspek | Tanpa mount | Dengan `docker-compose.yml` ini |
+| --- | --- | --- |
+| Proses | hanya container | seluruh host |
+| Network | namespace container | socket host |
+| Disk | filesystem overlay container | `/hostfs` = disk host |
+| Journal/log | — | journal + `/var/log` host |
+| History | — | `bash`/`zsh`/`fish` semua user |
+
+---
+
+## Batasan
+
+- **Audit** hanya tampil bila auditd benar-benar aktif di host (perlu `/var/log/audit`). Pesan peringatan akan tampil bila belum aktif.
+- Mount `/home:/host_home:ro` dan `/:` membutuhkan izin Docker yang memadai.
+- `network_mode: host` memakai port `5000` langsung di host — pastikan tidak bentrok.
+
+---
+
+## Struktur proyek
+
+```
+app.py            # Aplikasi Flask: halaman & endpoint API
+logcollector.py   # Pengumpul data dari alat/berkas Linux (return siap-JSON)
+templates/        # Halaman Jinja2 dengan Tailwind CSS
+static/logo.svg   # Logo aplikasi
+Dockerfile        # Image container + alat log yang dibutuhkan
+docker-compose.yml# Konfigurasi container agar melihat host
+entrypoint.sh     # Set env HOST/PORT lalu jalankan flask
+```
+
+---
+
+## API
+
+| Endpoint | Keterangan |
+| --- | --- |
+| `/api/summary` | Ringkasan dashboard |
+| `/api/auth` | journal auth + auth.log |
+| `/api/syslog` | error journal + dmesg |
+| `/api/network` | listening, established, lsof |
+| `/api/processes` | top CPU/memori, proses user |
+| `/api/audit` | ringkasan audit |
+| `/api/history` | bash/zsh/fish semua user |
+| `/api/packages` | dpkg + apt |
+| `/api/search?q=...&since=...` | pencarian lintas sumber |
