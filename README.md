@@ -1,8 +1,8 @@
 # NightWatch
 
-Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondisi **host** (bukan hanya container) — log, proses, jaringan, sejarah shell, dan paket — melalui antarmuka Flask ber-UI Tailwind CSS.
+Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondisi **host** (bukan hanya container) — log, proses, jaringan, sejarah shell, paket, plus **snapshot network & alerting berbasis SQLite** — melalui antarmuka Flask ber-UI Tailwind CSS.
 
-`logcollector.py` mengumpulkan data dari alat/berkas bawaan Linux dan di-serve via Flask. Seluruh antarmuka dapat berjalan lokal atau di dalam Docker.
+`logcollector.py` mengumpulkan data dari alat/berkas bawaan Linux; `db.py` menyimpan riwayat snapshot ke SQLite dan mengevaluasi aturan alert. Seluruh antarmuka dapat berjalan lokal atau di dalam Docker.
 
 ---
 
@@ -28,8 +28,20 @@ Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`. Sn
 ## Persyaratan
 
 - Python 3.12+ (bila berjalan lokal)
-- Linux dengan penunjang: `journalctl` (systemd), `ps`, `ss`, `who`, `last`, `df`
+- Linux dengan penunjang: `journalctl` (systemd), `ps`, `ss`, `who`, `last`, `df`, `lsof` (opsional), `systemctl` (untuk alert service gagal)
+- SQLite3 (stdlib Python, tanpa dependency tambahan)
 - Docker + Docker Compose (opsional, untuk mode container)
+
+---
+
+## Konfigurasi (environment variable)
+
+| Variabel | Default | Keterangan |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | interface Flask; di Docker jadi `0.0.0.0` |
+| `PORT` | `5000` | port Flask |
+| `TZ` | — | zona waktu (mis. `Asia/Jakarta`); dipakai `datetime('now','localtime')` di SQLite |
+| `NW_DB` | `data/nightwatch.db` | lokasi berkas SQLite (relative terhadap direktori proyek) |
 
 ---
 
@@ -80,6 +92,8 @@ Yang dibagikan/tambahan pada container:
 - Mount `/home:/host_home:ro` dan `/:` membutuhkan izin Docker yang memadai.
 - `network_mode: host` memakai port `5000` langsung di host — pastikan tidak bentrok.
 - Alert & snapshot tersimpan di volume named `nightwatch-data` (mount ke `/app/data`); bila dijalankan lokal, DB ada di `data/nightwatch.db` (di-gitignore).
+- **Poll-driven**: snapshot & aturan alert hanya berjalan saat ada yang membuka halaman (pemicu `/api/alerts`, `/api/events`). Bila ingin evaluasi mengalir tanpa UI dibuka, tambahkan scheduler (`cron`/`asyncio`) — belum ada.
+- Saat menambah berkas `.py` baru, image perlu dibangun ulang (`docker compose up -d --build`) karena Dockerfile hanya menyalin file yang terdaftar eksplisit.
 
 ## Alerting (SQLite)
 
