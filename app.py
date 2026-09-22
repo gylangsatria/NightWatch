@@ -3,10 +3,19 @@ from flask import Flask, render_template, jsonify, request
 import logcollector as lc
 import db
 import monitor
+import translations
 
 db.init()
 app = Flask(__name__)
 monitor.start()  # scheduler kontinyu (NW_SCHEDULER=0 untuk nonaktif)
+
+@app.context_processor
+def inject_i18n():
+    """Sediakan `lang` (kode bahasa dari cookie) & `t(key)` di semua template."""
+    lang = request.cookies.get("lang", translations.DEFAULT)
+    if lang not in translations.LANGUAGES:
+        lang = translations.DEFAULT
+    return {"lang": lang, "t": lambda key: translations.get(key, lang)}
 
 # ========== Pages ==========
 @app.route("/")

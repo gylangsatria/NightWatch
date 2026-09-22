@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="{{ lang }}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -17,32 +17,33 @@
       <img src="{{ url_for('static', filename='logo.svg') }}" alt="logo" class="w-9 h-9">
       <div>
         <h1 class="text-lg font-bold text-slate-100 tracking-tight">NightWatch</h1>
-        <p class="text-xs text-slate-500">Log &amp; Security Monitor</p>
+        <p class="text-xs text-slate-500">{{ t('tagline') }}</p>
       </div>
     </div>
     <nav class="px-3 py-4 space-y-1 text-sm">
       {% set nav = [
-        ('/', 'Dashboard'),
-        ('/auth', 'Authentication'),
-        ('/syslog', 'Syslog'),
-        ('/network', 'Network'),
-        ('/processes', 'Processes'),
-        ('/audit', 'Audit'),
-        ('/history', 'Shell History'),
-        ('/packages', 'Packages'),
-        ('/search', 'Search'),
-        ('/events', 'Events'),
-        ('/rules', 'Rules'),
-        ('/alerts', 'Alerts')
+        ('/', 'dashboard'),
+        ('/auth', 'auth'),
+        ('/syslog', 'syslog'),
+        ('/network', 'network'),
+        ('/processes', 'processes'),
+        ('/audit', 'audit'),
+        ('/history', 'history'),
+        ('/packages', 'packages'),
+        ('/search', 'search'),
+        ('/events', 'events'),
+        ('/rules', 'rules'),
+        ('/alerts', 'alerts')
       ] %}
-      {% for href, label in nav %}
+      {% for href, key in nav %}
         {% set active = request.path == href %}
+        {% set label = t(key) %}
         <a href="{{ href }}"
            class="flex items-center px-3 py-2.5 rounded-md transition-colors
                   {% if active %} bg-slate-800 text-white font-medium {% else %} text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 {% endif %}">
           <span class="mr-1 h-1.5 w-1.5 rounded-full {% if active %} bg-emerald-400 {% else %} bg-slate-600 {% endif %}"></span>
           <span class="flex-1">{{ label }}</span>
-          {% if label == 'Alerts' %}
+          {% if key == 'alerts' %}
             <span id="alert-badge" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-rose-600 text-white font-semibold">0</span>
           {% endif %}
         </a>
@@ -59,17 +60,23 @@
   <!-- Main -->
   <div class="flex-1 flex flex-col min-w-0">
     <header class="sticky top-0 z-20 bg-slate-950/80 backdrop-blur border-b border-slate-800 px-4 sm:px-6 py-3 flex items-center gap-4">
-      <button id="sidebarToggle" class="lg:hidden text-slate-400 hover:text-white p-1" aria-label="Buka menu">
+      <button id="sidebarToggle" class="lg:hidden text-slate-400 hover:text-white p-1" aria-label="{{ t('open_menu') }}">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
       <h2 class="text-sm font-semibold text-slate-300 truncate">{% block heading %}NightWatch{% endblock %}</h2>
       <div class="ml-auto text-xs text-slate-500 flex items-center gap-2">
+        <select id="lang-select" title="Language / Bahasa"
+                class="bg-slate-900 border border-slate-800 rounded-md px-2 py-1 text-xs text-slate-200 cursor-pointer focus:outline-none focus:border-emerald-500">
+          {% for code, name in [('id', 'Bahasa Indonesia'), ('en', 'English')] %}
+            <option value="{{ code }}" {% if lang == code %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
         <span id="live-clock" class="tabular-nums">-</span>
         <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
           <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-          LIVE
+          {{ t('live') }}
         </span>
       </div>
     </header>
@@ -92,11 +99,19 @@
     if (overlay) overlay.addEventListener('click', closeSidebar);
 
     // Live clock
+    var clockLocale = {{ ('id-ID' if lang == 'id' else 'en-US') | tojson }};
     function tick(){
       const el = document.getElementById('live-clock');
-      if (el) el.textContent = new Date().toLocaleString('id-ID', { hour12: false });
+      if (el) el.textContent = new Date().toLocaleString(clockLocale, { hour12: false });
     }
     tick(); setInterval(tick, 1000);
+
+    // Pilih bahasa: tulis cookie lalu muat ulang
+    const langSelect = document.getElementById('lang-select');
+    if (langSelect) langSelect.addEventListener('change', () => {
+      document.cookie = 'lang=' + langSelect.value + ';path=/;max-age=31536000';
+      location.reload();
+    });
 
     // Badge jumlah alert belum dibaca (nilai via API agar selalu terkini)
     async function refreshBadge(){
