@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Syslog - NightWatch{% endblock %}
+{% block heading %}Syslog &amp; Kernel{% endblock %}
+
+{% block content %}
+{% set sv = data or {} %}
+<div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-rose-400">Error Journal</h3>
+      <p class="text-xs text-slate-500">level err, 2 jam terakhir</p>
+    </div>
+    <pre id="sys-errors" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('errors') or []) }}</pre>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Kernel (dmesg)</h3>
+      <p class="text-xs text-slate-500">100 baris terakhir</p>
+    </div>
+    <pre id="sys-dmesg" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('dmesg') or []) }}</pre>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function refresh(){
+    try {
+      const r = await fetch('/api/syslog');
+      if (!r.ok) return;
+      const d = await r.json();
+      document.getElementById('sys-errors').textContent = (d.errors || []).join('\n');
+      document.getElementById('sys-dmesg').textContent = (d.dmesg || []).join('\n');
+    } catch(e){}
+  }
+  setInterval(refresh, 10000);
+</script>
+{% endblock %}
+

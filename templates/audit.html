@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Audit - NightWatch{% endblock %}
+{% block heading %}Audit (auditd){% endblock %}
+
+{% block content %}
+{% set sv = data or {} %}
+{% if not (sv.get('available') is true) %}
+  <div class="rounded-xl bg-slate-900 border border-amber-500/30 p-6 text-sm text-amber-400">
+    <strong>auditd tidak tersedia.</strong>
+    {{ sv.get('message', '') if sv.get('message') else 'Pasang paket auditd di sistem untuk mengaktifkan fitur ini.' }}
+  </div>
+{% else %}
+  <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+    <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
+      <div class="px-4 py-3 border-b border-slate-800">
+        <h3 class="font-semibold text-slate-200">Ringkasan (aureport)</h3>
+      </div>
+      <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('summary') or []) }}</pre>
+    </div>
+    <div class="rounded-xl bg-slate-900 border border-slate-800">
+      <div class="px-4 py-3 border-b border-slate-800">
+        <h3 class="font-semibold text-rose-400">Eksekusi (execve)</h3>
+        <p class="text-xs text-slate-500">200 baris terakhir</p>
+      </div>
+      <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('execve') or []) }}</pre>
+    </div>
+    <div class="rounded-xl bg-slate-900 border border-slate-800">
+      <div class="px-4 py-3 border-b border-slate-800">
+        <h3 class="font-semibold text-emerald-400">Login (USER_LOGIN)</h3>
+        <p class="text-xs text-slate-500">100 baris terakhir</p>
+      </div>
+      <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('logins') or []) }}</pre>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
+

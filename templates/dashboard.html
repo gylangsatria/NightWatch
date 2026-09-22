@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - NightWatch{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+
+{% block content %}
+{% set sv = s or {} %}
+{% set failed = [0, (sv.get('failed_services') or [])|length - 1]|max %}
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+  <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
+    <p class="text-xs uppercase tracking-wide text-slate-500">Hostname</p>
+    <p id="card-hostname" class="mt-1 text-xl font-semibold text-slate-100">{{ sv.get('hostname', '-') }}</p>
+    <p id="card-kernel" class="text-xs text-slate-500">Kernel {{ sv.get('kernel', '-') }}</p>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
+    <p class="text-xs uppercase tracking-wide text-slate-500">Uptime</p>
+    <p id="card-uptime" class="mt-1 text-xl font-semibold text-slate-100">{{ sv.get('uptime', '-') }}</p>
+    <p id="card-time" class="text-xs text-slate-500 tabular-nums">{{ sv.get('time', '-') }}</p>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
+    <p class="text-xs uppercase tracking-wide text-slate-500">Failed Services</p>
+    <p id="card-failed" class="mt-1 text-xl font-semibold {{ 'text-rose-400' if (sv.get('failed_services') or [])|length > 1 else 'text-emerald-400' }}">
+      {{ failed }}
+    </p>
+    <p class="text-xs text-slate-500">unit yang gagal</p>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
+    <p class="text-xs uppercase tracking-wide text-slate-500">Sessions Login</p>
+    <p id="card-who" class="mt-1 text-xl font-semibold text-slate-100">{{ (sv.get('who') or [])|length }}</p>
+    <p class="text-xs text-slate-500">pengguna aktif</p>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+      <h3 class="font-semibold text-slate-200">Sesi Aktif</h3>
+      <span id="who-count" class="text-xs text-slate-500">{{ (sv.get('who') or [])|length }} pengguna</span>
+    </div>
+    <pre id="who-list" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('who') or []) }}</pre>
+  </div>
+
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Login Terakhir</h3>
+    </div>
+    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('last') or []) }}</pre>
+  </div>
+
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-rose-400">Percobaan Login Gagal</h3>
+    </div>
+    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join((sv.get('lastb') or [])) if (sv.get('lastb') or []) else 'Tidak ada data (butuh akses read /var/log/btmp)' }}</pre>
+  </div>
+
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Service Gagal</h3>
+    </div>
+    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('failed_services') or []) if (sv.get('failed_services') or []) else 'Tidak ada service yang gagal' }}</pre>
+  </div>
+
+  <div class="rounded-xl bg-slate-900 border border-slate-800 lg:col-span-2">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Penggunaan Disk</h3>
+    </div>
+    <div class="p-4 overflow-x-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="text-slate-500 uppercase text-[10px] tracking-wide">
+          <tr>
+            {% for h in ((sv.get('disk') or [''])[0]).split() %}
+              <th class="py-1 px-2">{{ h }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody class="text-slate-300">
+          {% for row in (sv.get('disk') or [])[1:] %}
+            <tr class="border-t border-slate-800">
+              {% for c in row.split(None, 6) %}
+                <td class="py-1.5 px-2">{{ c }}</td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function refresh(){
+    try {
+      const r = await fetch('/api/summary');
+      if (!r.ok) return;
+      const d = await r.json();
+      const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      set('card-hostname', d.hostname || '-');
+      set('card-kernel', 'Kernel ' + (d.kernel || '-'));
+      set('card-uptime', d.uptime || '-');
+      set('card-time', d.time || '-');
+      const failed = (d.failed_services || []).length > 1 ? (d.failed_services.length - 1) : 0;
+      set('card-failed', failed);
+      set('card-who', (d.who || []).length);
+      set('who-list', (d.who || []).join('\n'));
+      set('who-count', (d.who || []).length + ' pengguna');
+    } catch(e){ /* abaikan saat API sibuk */ }
+  }
+  setInterval(refresh, 10000);
+</script>
+{% endblock %}
+

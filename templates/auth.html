@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Authentication - NightWatch{% endblock %}
+{% block heading %}Authentication Log{% endblock %}
+
+{% block content %}
+{% set sv = data or {} %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <button data-src="journal" class="src-btn bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium px-3 py-1.5 rounded-md">Journal (ssh/sudo)</button>
+  <button data-src="auth_log" class="src-btn bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-1.5 rounded-md">/var/log/auth.log</button>
+  <span class="text-xs text-slate-500 ml-auto" id="update-note">Perbarui otomatis tiap 10 detik</span>
+</div>
+<div id="view-a" class="rounded-xl bg-slate-900 border border-slate-800">
+  <div class="px-4 py-3 border-b border-slate-800">
+    <h3 id="view-a-title" class="font-semibold text-slate-200">Journal (ssh/sudo)</h3>
+  </div>
+  <pre id="view-a-body" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('journal') or []) }}</pre>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const views = { journal: 'Journal (ssh/sudo)', auth_log: '/var/log/auth.log' };
+  async function load(src){
+    try {
+      const r = await fetch('/api/auth');
+      if (!r.ok) return;
+      const d = await r.json();
+      const lines = (d[src] || []);
+      document.getElementById('view-a-title').textContent = views[src];
+      document.getElementById('view-a-body').textContent = lines.join('\n');
+    } catch(e){}
+  }
+  const btnState = {};
+  document.querySelectorAll('.src-btn').forEach(b => {
+    if (b.dataset.src === 'journal') b.classList.add('bg-emerald-500','text-white');
+    b.addEventListener('click', () => {
+      document.querySelectorAll('.src-btn').forEach(x => {
+        x.classList.remove('bg-emerald-500','text-white');
+        x.classList.add('bg-slate-800','text-slate-200');
+      });
+      b.classList.remove('bg-slate-800');
+      b.classList.add('bg-emerald-500','text-white');
+      load(b.dataset.src);
+    });
+  });
+  setInterval(() => load('journal'), 10000);
+</script>
+{% endblock %}
+

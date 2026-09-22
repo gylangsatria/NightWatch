@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Shell History - NightWatch{% endblock %}
+{% block heading %}Shell History{% endblock %}
+
+{% block content %}
+{% set sv = data or {} %}
+<div class="mb-4 rounded-xl bg-slate-900 border border-slate-800 px-4 py-3 text-xs text-slate-400">
+  User yang di-scan:
+  {% for u in (sv.get('users') or []) %}
+    <span class="inline-block rounded px-2 py-0.5 bg-slate-800 text-slate-300 mr-1">{{ u }}</span>
+  {% endfor %}
+  <span id="hist-users-note" class="ml-2"></span>
+</div>
+<div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">bash_history</h3>
+      <p class="text-xs text-slate-500">200 baris terakhir (semua user)</p>
+    </div>
+    <pre id="hist-bash" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('bash') or []) }}</pre>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">zsh_history</h3>
+      <p class="text-xs text-slate-500">200 baris terakhir</p>
+    </div>
+    <pre id="hist-zsh" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('zsh') or []) if (sv.get('zsh') or []) else 'Tidak ada file .zsh_history' }}</pre>
+  </div>
+  <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">fish_history</h3>
+      <p class="text-xs text-slate-500">200 baris terakhir (semua user, dari .local/share/fish)</p>
+    </div>
+    <pre id="hist-fish" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('fish') or []) if (sv.get('fish') or []) else 'Tidak ada file fish_history' }}</pre>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function refresh(){
+    try {
+      const r = await fetch('/api/history');
+      if (!r.ok) return;
+      const d = await r.json();
+      document.getElementById('hist-bash').textContent = (d.bash || []).join('\n');
+      document.getElementById('hist-zsh').textContent = (d.zsh || []).join('\n');
+      document.getElementById('hist-fish').textContent = (d.fish || []).join('\n');
+      const note = document.getElementById('hist-users-note');
+      if (note) note.textContent = '(' + ((d.users || []).join(', ') || '') + ')';
+    } catch(e){}
+  }
+  setInterval(refresh, 15000);
+</script>
+{% endblock %}
+
