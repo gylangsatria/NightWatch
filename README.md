@@ -18,9 +18,10 @@ Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondis
 | Audit | ringkasan aureport, execve, login | `aureport`, `ausearch` (butuh auditd di host) |
 | Shell History | `bash`, `zsh`, dan `fish` untuk semua user | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
 | Packages | aktivitas dpkg & apt | `/var/log/dpkg.log`, `/var/log/apt/history.log` |
+| Alerts | deteksi: port baru terbuka, brute-force SSH, service gagal — tersimpan di SQLite | mesin rule di `db.py` (`ss`, `journalctl`, `systemctl`) |
 | Search | kata kunci lintas sumber (journal, auth.log, seluruh history) | `journalctl -g`, `auth.log`, shell history |
 
-Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`.
+Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`. Snapshot network & alerting disimpan ke **SQLite** (`data/nightwatch.db`) sehingga muncul riwayat lintas polling, bukan hanya sesaat.
 
 ---
 
@@ -78,6 +79,19 @@ Yang dibagikan/tambahan pada container:
 - **Audit** hanya tampil bila auditd benar-benar aktif di host (perlu `/var/log/audit`). Pesan peringatan akan tampil bila belum aktif.
 - Mount `/home:/host_home:ro` dan `/:` membutuhkan izin Docker yang memadai.
 - `network_mode: host` memakai port `5000` langsung di host — pastikan tidak bentrok.
+- Alert & snapshot tersimpan di volume named `nightwatch-data` (mount ke `/app/data`); bila dijalankan lokal, DB ada di `data/nightwatch.db` (di-gitignore).
+
+## Alerting (SQLite)
+
+`db.py` menyimpan snapshot listening & koneksi, lalu mengevaluasi aturan alert pada setiap polling:
+
+| Rule | Sumber | Trigger |
+| --- | --- | --- |
+| `new_listening_port` | `ss -tulpn` (dibanding snapshot sebelumnya) | port yang belum pernah terlihat terbuka |
+| `ssh_bruteforce` | `journalctl -g "Failed password"` | ≥ 10 login gagal dalam 10 menit |
+| `failed_services` | `systemctl list-units --failed` | ada service gagal |
+
+Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca) agar tidak spam. Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu.
 
 ---
 
@@ -86,6 +100,7 @@ Yang dibagikan/tambahan pada container:
 ```
 app.py            # Aplikasi Flask: halaman & endpoint API
 logcollector.py   # Pengumpul data dari alat/berkas Linux (return siap-JSON)
+db.py             # SQLite (snapshot network, riwayat) + mesin alerting
 templates/        # Halaman Jinja2 dengan Tailwind CSS
 static/logo.svg   # Logo aplikasi
 Dockerfile        # Image container + alat log yang dibutuhkan
@@ -108,3 +123,6 @@ entrypoint.sh     # Set env HOST/PORT lalu jalankan flask
 | `/api/history` | bash/zsh/fish semua user |
 | `/api/packages` | dpkg + apt |
 | `/api/search?q=...&since=...` | pencarian lintas sumber |
+| `/api/alerts[?unseen=1]` | daftar alert (atau hanya yang belum dibaca) |
+| `/api/alerts/seen` (POST) | tandai alert dibaca (`{"id":...}` atau tandai semua) |
+| `/api/events` | riwayat koneksi & port listening dari SQLite |

@@ -31,11 +31,16 @@ services:
       - /root/.zsh_history:/root/.zsh_history:ro
       - /home:/host_home:ro            # history semua user host
       - /:/hostfs:ro                   # disk & info host (read-only)
+      - nightwatch-data:/app/data      # persist SQLite (alert & snapshot network)
 
     environment:
       - TZ=Asia/Jakarta
       - HOST=0.0.0.0
       - PORT=5000
+      - NW_DB=/app/data/nightwatch.db
 
     restart: unless-stopped
+
+volumes:
+  nightwatch-data:
 
