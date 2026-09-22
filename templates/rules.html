@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Rules - NightWatch{% endblock %}
+{% block heading %}Rules &amp; Response{% endblock %}
+
+{% block content %}
+{% set sv = (data or {}) %}
+{% set rules = sv.get('rules') or [] %}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Status Rule</h3>
+      <p class="text-xs text-slate-500">jumlah trigger &amp; terakhir kali per rule</p>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="text-slate-500 uppercase text-[10px] tracking-wide">
+          <tr>
+            <th class="py-2 px-3">Rule</th>
+            <th class="py-2 px-3">Trigger</th>
+            <th class="py-2 px-3">Severity</th>
+            <th class="py-2 px-3">Terakhir</th>
+          </tr>
+        </thead>
+        <tbody id="rules-body" class="text-slate-300">
+          {% for r in rules %}
+          <tr class="border-t border-slate-800/60">
+            <td class="py-1.5 px-3 font-mono text-emerald-300">{{ r.rule }}</td>
+            <td class="py-1.5 px-3">{{ r.count }}</td>
+            <td class="py-1.5 px-3">{{ r.severity or '-' }}</td>
+            <td class="py-1.5 px-3 text-slate-400">{{ r.last or '-' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+    <div class="px-4 py-3 border-b border-slate-800">
+      <h3 class="font-semibold text-slate-200">Log Aksi Respons</h3>
+      <p class="text-xs text-slate-500">operasi kill / block IP / webhook (diaudit)</p>
+    </div>
+    <div id="actions-body" class="divide-y divide-slate-800/60">
+      {% for a in (sv.get('actions') or []) %}
+      <div class="px-4 py-2 text-xs">
+        <span class="text-slate-400">{{ a.ts }}</span> ·
+        <span class="font-mono text-emerald-300">{{ a.action }}</span>
+        <span class="text-slate-300">{{ a.target }}</span>
+        {% if a.result != 'ok' %}<span class="text-amber-300">→ {{ a.result }}</span>{% endif %}
+      </div>
+      {% else %}
+      <div class="px-4 py-8 text-center text-slate-500 text-sm">Belum ada aksi.</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function load(){
+    try {
+      const r = await fetch('/api/rules');
+      if (!r.ok) return;
+      const d = await r.json();
+      const rb = document.getElementById('rules-body');
+      rb.innerHTML = (d.rules || []).map(r =>
+        `<tr class="border-t border-slate-800/60"><td class="py-1.5 px-3 font-mono text-emerald-300">${r.rule}</td><td class="py-1.5 px-3">${r.count}</td><td class="py-1.5 px-3">${r.severity || '-'}</td><td class="py-1.5 px-3 text-slate-400">${r.last || '-'}</td></tr>`).join('');
+      const ab = document.getElementById('actions-body');
+      ab.innerHTML = (d.actions || []).map(a =>
+        `<div class="px-4 py-2 text-xs"><span class="text-slate-400">${a.ts}</span> · <span class="font-mono text-emerald-300">${a.action}</span> <span class="text-slate-300">${a.target}</span>${a.result != 'ok' ? ` <span class="text-amber-300">→ ${a.result}</span>` : ''}</div>`).join('') || '<div class="px-4 py-8 text-center text-slate-500 text-sm">Belum ada aksi.</div>';
+    } catch(e){}
+  }
+  load(); setInterval(load, 15000);
+</script>
+{% endblock %}

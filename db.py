@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import urllib.request
 from datetime import datetime
 
 import logcollector as lc
@@ -19,6 +20,29 @@ DB_PATH = os.environ.get(
     "NW_DB",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "nightwatch.db"),
 )
+
+
+def _envint(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# ========== Konfigurasi (env-driven) ==========
+SCHED_SECONDS      = _envint("NW_SCHED_SECONDS", 60)      # interval scheduler (detik)
+SSH_THRESHOLD      = _envint("NW_SSH_THRESHOLD", 10)      # login gagal dalam window
+SSH_WINDOW         = os.environ.get("NW_SSH_WINDOW", "10 min ago")
+SUDO_THRESHOLD     = _envint("NW_SUDO_THRESHOLD", 15)     # sudo dalam window
+SUDO_WINDOW        = os.environ.get("NW_SUDO_WINDOW", "10 min ago")
+PORTSCAN_MAXPORTS  = _envint("NW_PORTSCAN_MAXPORTS", 5)   # banyak port yang di-hitung utk scan
+PORTSCAN_WINDOW_M  = _envint("NW_PORTSCAN_WINDOW_M", 10)  # menit untuk hitung portscan
+BASELINE_FACTOR    = _envint("NW_BASELINE_FACTOR", 4)     # lonjakan vs rata2 harian (kali)
+BASELINE_MINS      = _envint("NW_BASELINE_MINS", 60)      # jendela lonjakan (menit)
+EVENT_RETENTION_DAYS = _envint("NW_EVENT_RETENTION_DAYS", 7)
+ALERT_RETENTION_DAYS = _envint("NW_ALERT_RETENTION_DAYS", 90)
+WEBHOOK_URL        = os.environ.get("NW_WEBHOOK_URL", "")  # Slack/Discord/Telegram/BOT webhook
+AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH", "/etc")
 
 # ========== Regex helpers ==========
 _NETIDS = {"tcp", "udp", "udplite", "sctp", "dccp", "u_dgr", "u_str", "raw"}
@@ -74,6 +98,10 @@ def init():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL, severity TEXT, rule TEXT,
         message TEXT, detail TEXT, seen INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS actions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, actor TEXT, action TEXT, target TEXT,
+        result TEXT);
     """)
     con.commit()
     con.close()
@@ -119,8 +147,19 @@ def ingest_network(listening_lines, established_lines):
             (_now(), "conn", r["proto"], r["state"], r["local"], r["peer"],
              r["proc"], r["pid"]),
         )
-    _execute("DELETE FROM listening_ports WHERE ts < datetime('now','localtime','-7 days')")
-    _execute("DELETE FROM network_events WHERE ts < datetime('now','localtime','-7 days')")
+    _execute(
+        "DELETE FROM listening_ports WHERE ts < datetime('now','localtime',?)",
+        (f"-{EVENT_RETENTION_DAYS} days",),
+    )
+    _execute(
+        "DELETE FROM network_events WHERE ts < datetime('now','localtime',?)",
+        (f"-{EVENT_RETENTION_DAYS} days",),
+    )
+    # pruning alert sesuai umur simpan (default 90 hari)
+    _execute(
+        "DELETE FROM alerts WHERE ts < datetime('now','localtime',?)",
+        (f"-{ALERT_RETENTION_DAYS} days",),
+    )
     return _parse(listening_lines)
 
 
@@ -145,7 +184,9 @@ def check_new_ports(lp):
                   f"Port baru terbuka: {proto} :{p}", f"proses: {procs}")
 
 
-def check_ssh_bruteforce(since="10 min ago", threshold=10):
+def check_ssh_bruteforce(since=None, threshold=None):
+    since = since or SSH_WINDOW
+    threshold = threshold or SSH_THRESHOLD
     if not lc.have("journalctl"):
         return
     out = lc.run(["journalctl", "--since", since, "-g", "Failed password",
@@ -237,6 +278,48 @@ def recent_ports(limit=100):
         {"ts": r[0], "proto": r[1], "addr": r[2], "port": r[3], "proc": r[4]}
         for r in rows
     ]
+
+
+def log_action(actor, action, target, result):
+    _execute(
+        "INSERT INTO actions(ts,actor,action,target,result) VALUES(?,?,?,?,?)",
+        (_now(), actor, action, target, result),
+    )
+
+
+def list_actions(limit=100):
+    rows = _execute(
+        "SELECT ts,actor,action,target,result FROM actions ORDER BY id DESC LIMIT ?",
+        (limit,),
+    )
+    return [
+        {"ts": r[0], "actor": r[1], "action": r[2], "target": r[3],
+         "result": r[4]}
+        for r in rows
+    ]
+
+
+def rule_stats():
+    """Ringkasan semua rule: jumlah trigger + terakhir kali (untuk halaman Rules)."""
+    rules = ["new_listening_port", "ssh_bruteforce", "failed_services",
+             "portscan", "file_access", "execve_suspicious", "sudo_burst",
+             "conn_spike"]
+    out = []
+    for rule in rules:
+        row = _execute(
+            "SELECT COUNT(*), MAX(ts), "
+            "(SELECT severity FROM alerts a2 WHERE a2.rule=r.rule ORDER BY a2.id DESC LIMIT 1), "
+            "(SELECT seen FROM alerts a2 WHERE a2.rule=r.rule ORDER BY a2.id DESC LIMIT 1) "
+            "FROM alerts r WHERE rule=?", (rule,),
+        )[0]
+        out.append({
+            "rule": rule,
+            "count": row[0],
+            "last": row[1],
+            "severity": row[2],
+            "unseen_last": bool(row[3]),
+        })
+    return out
 
 
 # ========== Self-check (runnable: python db.py) ==========

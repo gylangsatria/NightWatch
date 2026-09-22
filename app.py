@@ -2,9 +2,11 @@ import os
 from flask import Flask, render_template, jsonify, request
 import logcollector as lc
 import db
+import monitor
 
 db.init()
 app = Flask(__name__)
+monitor.start()  # scheduler kontinyu (NW_SCHEDULER=0 untuk nonaktif)
 
 # ========== Pages ==========
 @app.route("/")
@@ -42,7 +44,18 @@ def page_packages():
 @app.route("/alerts")
 def page_alerts():
     db.snapshot()
-    return render_template("alerts.html", data=db.list_alerts())
+    return render_template("alerts.html", data=db.list_alerts(), actions=db.list_actions())
+
+@app.route("/events")
+def page_events():
+    return render_template("events.html", data=db.recent_connections())
+
+@app.route("/rules")
+def page_rules():
+    return render_template("rules.html", data={
+        "rules": db.rule_stats(),
+        "actions": db.list_actions(),
+    })
 
 @app.route("/search")
 def page_search():
@@ -73,11 +86,28 @@ def api_alerts_seen():
 
 @app.route("/api/events")
 def api_events():
-    return jsonify({
-        "connections": db.recent_connections(),
-        "ports": db.recent_ports(),
-        "unseen": db.unseen_count(),
-    })
+    """Riwayat koneksi & port dari SQLite; bisa difilter ?q= (proc/host) & ?kind=."""
+    q = request.args.get("q", "").strip().lower()
+    kind = request.args.get("kind", "conn")
+    rows = db.recent_connections()
+    if q:
+        rows = [r for r in rows
+                if q in (r["proc"] or "").lower() or q in (r["peer"] or "").lower()
+                or q in (r["local"] or "").lower()]
+    return jsonify({"connections": rows, "ports": db.recent_ports(),
+                    "unseen": db.unseen_count(), "q": q, "kind": kind})
+
+@app.route("/api/rules")
+def api_rules():
+    return jsonify({"rules": db.rule_stats(), "actions": db.list_actions()})
+
+@app.route("/api/action", methods=["POST"])
+def api_action():
+    """Respons aktif: {'action':'kill','pid':N} | {'action':'block','ip':'x'}."""
+    payload = request.get_json(silent=True) or {}
+    action = payload.get("action", "")
+    result = monitor.dispatch(action, payload)
+    return jsonify({"ok": True, "action": action, **result})
 
 @app.route("/api/auth")
 def api_auth():

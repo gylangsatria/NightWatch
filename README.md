@@ -18,7 +18,9 @@ Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondis
 | Audit | ringkasan aureport, execve, login | `aureport`, `ausearch` (butuh auditd di host) |
 | Shell History | `bash`, `zsh`, dan `fish` untuk semua user | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
 | Packages | aktivitas dpkg & apt | `/var/log/dpkg.log`, `/var/log/apt/history.log` |
-| Alerts | deteksi: port baru terbuka, brute-force SSH, service gagal — tersimpan di SQLite | mesin rule di `db.py` (`ss`, `journalctl`, `systemctl`) |
+| Events | riwayat koneksi & port dari SQLite (bisa difilter) | `db.py` (`ss` snapshot setiap polling) |
+| Rules | status aturan + log aksi respons | `db.py`/`monitor.py` |
+| Alerts | deteksi: port baru, brute-force SSH, service gagal + rule lanjutan — tersimpan di SQLite | mesin rule di `db.py`/`monitor.py` (`ss`, `journalctl`, `systemctl`, `ausearch`) |
 | Search | kata kunci lintas sumber (journal, auth.log, seluruh history) | `journalctl -g`, `auth.log`, shell history |
 
 Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`. Snapshot network & alerting disimpan ke **SQLite** (`data/nightwatch.db`) sehingga muncul riwayat lintas polling, bukan hanya sesaat.
@@ -42,6 +44,15 @@ Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`. Sn
 | `PORT` | `5000` | port Flask |
 | `TZ` | — | zona waktu (mis. `Asia/Jakarta`); dipakai `datetime('now','localtime')` di SQLite |
 | `NW_DB` | `data/nightwatch.db` | lokasi berkas SQLite (relative terhadap direktori proyek) |
+| `NW_SCHEDULER` | `1` | aktifkan scheduler kontinyu; `0` mematikan (hanya poll saat UI dibuka) |
+| `NW_SCHED_SECONDS` | `60` | interval scheduler (detik) |
+| `NW_SSH_THRESHOLD` / `NW_SSH_WINDOW` | `10` / `10 min ago` | ambang brute-force SSH |
+| `NW_SUDO_THRESHOLD` / `NW_SUDO_WINDOW` | `15` / `10 min ago` | ambang ledakan sudo |
+| `NW_PORTSCAN_MAXPORTS` / `NW_PORTSCAN_WINDOW_M` | `5` / `10` | deteksi port scan per IP |
+| `NW_BASELINE_FACTOR` / `NW_BASELINE_MINS` | `4` / `60` | lonjakan koneksi vs rata-rata harian |
+| `NW_EVENT_RETENTION_DAYS` / `NW_ALERT_RETENTION_DAYS` | `7` / `90` | lama simpan event & alert |
+| `NW_WEBHOOK_URL` | — | webhook eksternal (Slack/Discord/Telegram/BOT) utk kirim alert |
+| `NW_AUDITD_WATCH_PATH` | `/etc` | path dipantau auditd (pisah koma); kosong = nonaktif |
 
 ---
 
@@ -92,20 +103,38 @@ Yang dibagikan/tambahan pada container:
 - Mount `/home:/host_home:ro` dan `/:` membutuhkan izin Docker yang memadai.
 - `network_mode: host` memakai port `5000` langsung di host — pastikan tidak bentrok.
 - Alert & snapshot tersimpan di volume named `nightwatch-data` (mount ke `/app/data`); bila dijalankan lokal, DB ada di `data/nightwatch.db` (di-gitignore).
-- **Poll-driven**: snapshot & aturan alert hanya berjalan saat ada yang membuka halaman (pemicu `/api/alerts`, `/api/events`). Bila ingin evaluasi mengalir tanpa UI dibuka, tambahkan scheduler (`cron`/`asyncio`) — belum ada.
+- **Poll-driven vs kontinyu**: snapshot & aturan ringan juga berjalan saat UI dibuka; aturan lanjutan (auditd, portscan, sudo, lonjakan) + notifikasi berjalan di thread scheduler setiap `NW_SCHED_SECONDS`. Set `NW_SCHEDULER=0` bila hanya mau on-demand.
+- Aturan `file_access` & `execve_suspicious` hanya aktif bila **auditd** berjalan di host; rule auditd runtime ditambahkan otomatis via `auditctl` (bukan penulisan `audit.rules` — hilang saat reboot).
+- Respons `block` butuh `NET_ADMIN`; tanpa itu hasil dicatat sebagai error di log aksi.
 - Saat menambah berkas `.py` baru, image perlu dibangun ulang (`docker compose up -d --build`) karena Dockerfile hanya menyalin file yang terdaftar eksplisit.
 
-## Alerting (SQLite)
+## Alerting (SQLite + scheduler kontinyu)
 
-`db.py` menyimpan snapshot listening & koneksi, lalu mengevaluasi aturan alert pada setiap polling:
+`db.py`/`monitor.py` menyimpan snapshot listening & koneksi, lalu mengevaluasi aturan. Scheduler **`monitor.py`** (`NW_SCHEDULER=1`) berjalan sebagai thread daemon setiap `NW_SCHED_SECONDS` agar deteksi mengalir meski UI tak dibuka; bila `0`, hanya berjalan saat ada yang membuka halaman.
 
 | Rule | Sumber | Trigger |
 | --- | --- | --- |
 | `new_listening_port` | `ss -tulpn` (dibanding snapshot sebelumnya) | port yang belum pernah terlihat terbuka |
-| `ssh_bruteforce` | `journalctl -g "Failed password"` | ≥ 10 login gagal dalam 10 menit |
+| `ssh_bruteforce` | `journalctl -g "Failed password"` | ≥ 10 login gagal dalam window |
 | `failed_services` | `systemctl list-units --failed` | ada service gagal |
+| `portscan` | `ss` established per IP | 1 IP terhubung ke > 5 port lokal |
+| `file_access` | auditd `-w PATH -p wa` | akses/modifikasi path sensitif (delta sejak baseline) |
+| `execve_suspicious` | `ausearch -m execve` | binary dieksekusi dari `/tmp`, `/dev/shm`, `/var/tmp` |
+| `sudo_burst` | `journalctl -g "sudo:"` | ≥ 15 pemakaian sudo dalam window |
+| `conn_spike` | agregasi `network_events` per IP | lonjakan koneksi > 4× rata-rata harian |
 
-Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca) agar tidak spam. Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu.
+Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca). Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu. Bila `NW_WEBHOOK_URL` diisi, setiap alert baru di-POST sebagai JSON `{"text": ...}` ke URL tersebut (Slack/Discord/Telegram/inbound webhook).
+
+## Respons aktif
+
+Halaman **Events** menampilkan tombol *Kill* per proses (PID) dari snapshot koneksi; **Rules** menampilkan log aksi. Aksi berjalan via `/api/action` dan diaudit ke tabel `actions`:
+
+| Aksi | Perintah | Catatan |
+| --- | --- | --- |
+| `kill` | `kill -9 <pid>` | butuh hak atas proses target |
+| `block` | `iptables -A INPUT -s <ip> -j DROP` | membutuhkan `NET_ADMIN` (cap_add di compose) & `iptables` di image |
+
+Ini operasi-destruktif dan menyentuh host langsung (`network_mode: host`) — <b>gunakan hanya untuk tujuan yang disengaja</b>.
 
 ---
 
@@ -114,7 +143,8 @@ Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca) ag
 ```
 app.py            # Aplikasi Flask: halaman & endpoint API
 logcollector.py   # Pengumpul data dari alat/berkas Linux (return siap-JSON)
-db.py             # SQLite (snapshot network, riwayat) + mesin alerting
+db.py             # SQLite (snapshot, riwayat, konfigurasi env) + rule dasar + alert
+monitor.py        # Scheduler kontinyu, rule lanjutan, notifikasi webhook, respons aktif
 templates/        # Halaman Jinja2 dengan Tailwind CSS
 static/logo.svg   # Logo aplikasi
 Dockerfile        # Image container + alat log yang dibutuhkan
@@ -139,4 +169,6 @@ entrypoint.sh     # Set env HOST/PORT lalu jalankan flask
 | `/api/search?q=...&since=...` | pencarian lintas sumber |
 | `/api/alerts[?unseen=1]` | daftar alert (atau hanya yang belum dibaca) |
 | `/api/alerts/seen` (POST) | tandai alert dibaca (`{"id":...}` atau tandai semua) |
-| `/api/events` | riwayat koneksi & port listening dari SQLite |
+| `/api/events[?q=...]` | riwayat koneksi & port dari SQLite; `q` menyaring proc/ip/port |
+| `/api/rules` | status tiap rule (trigger, terakhir) + log aksi respons |
+| `/api/action` (POST) | respons aktif: `{"action":"kill","pid":N}` atau `{"action":"block","ip":"x"}` |

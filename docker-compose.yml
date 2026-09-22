@@ -10,10 +10,11 @@ services:
     # Network host : ss/lsof melihat socket & koneksi host
     network_mode: "host"
 
-    # Kapabilitas untuk baca buffer kernel (dmesg) & proses lain
+    # Kapabilitas untuk baca buffer kernel (dmesg) & proses lain + atur firewall host
     cap_add:
       - SYS_PTRACE
       - SYSLOG
+      - NET_ADMIN   # dibutuhkan block_ip (iptables) pada host (network_mode host)
     security_opt:
       - seccomp=unconfined
 
@@ -38,6 +39,8 @@ services:
       - HOST=0.0.0.0
       - PORT=5000
       - NW_DB=/app/data/nightwatch.db
+      - NW_SCHED_SECONDS=60
+      # - NW_WEBHOOK_URL=https://hooks.slack.com/services/xxx   # notifikasi eksternal
 
     restart: unless-stopped
 
