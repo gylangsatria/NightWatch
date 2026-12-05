@@ -24,7 +24,9 @@
         <tbody id="rules-body" class="text-slate-300">
           {% for r in rules %}
           <tr class="border-t border-slate-800/60">
-            <td class="py-1.5 px-3 font-mono text-emerald-300">{{ r.rule }}</td>
+            <td class="py-1.5 px-3 font-mono text-emerald-300">{{ r.rule }}
+              {% if r.external %}<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">{{ t('rule_external') }}</span>{% endif %}
+            </td>
             <td class="py-1.5 px-3">{{ r.count }}</td>
             <td class="py-1.5 px-3">{{ r.severity or '-' }}</td>
             <td class="py-1.5 px-3 text-slate-400">{{ r.last or '-' }}</td>
@@ -58,6 +60,7 @@
 
 {% block scripts %}
 <script>
+  const EXT = {{ t('rule_external')|tojson }};
   async function load(){
     try {
       const r = await fetch('/api/rules');
@@ -65,7 +68,7 @@
       const d = await r.json();
       const rb = document.getElementById('rules-body');
       rb.innerHTML = (d.rules || []).map(r =>
-        `<tr class="border-t border-slate-800/60"><td class="py-1.5 px-3 font-mono text-emerald-300">${r.rule}</td><td class="py-1.5 px-3">${r.count}</td><td class="py-1.5 px-3">${r.severity || '-'}</td><td class="py-1.5 px-3 text-slate-400">${r.last || '-'}</td></tr>`).join('');
+        `<tr class="border-t border-slate-800/60"><td class="py-1.5 px-3 font-mono text-emerald-300">${r.rule}${r.external ? ' <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">' + EXT + '</span>' : ''}</td><td class="py-1.5 px-3">${r.count}</td><td class="py-1.5 px-3">${r.severity || '-'}</td><td class="py-1.5 px-3 text-slate-400">${r.last || '-'}</td></tr>`).join('');
       const ab = document.getElementById('actions-body');
       ab.innerHTML = (d.actions || []).map(a =>
         `<div class="px-4 py-2 text-xs"><span class="text-slate-400">${a.ts}</span> · <span class="font-mono text-emerald-300">${a.action}</span> <span class="text-slate-300">${a.target}</span>${a.result != 'ok' ? ` <span class="text-amber-300">→ ${a.result}</span>` : ''}</div>`).join('') || '<div class="px-4 py-8 text-center text-slate-500 text-sm">' + {{ t('no_actions')|tojson }} + '</div>';

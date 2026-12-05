@@ -127,6 +127,7 @@ STRINGS = {
     "th_trigger":      {"id": "Trigger",  "en": "Triggers"},
     "th_severity":     {"id": "Severity", "en": "Severity"},
     "th_last":         {"id": "Terakhir", "en": "Last"},
+    "rule_external":   {"id": "eksternal", "en": "external"},
     "action_log":      {"id": "Log Aksi Respons", "en": "Response Action Log"},
     "action_log_sub":  {"id": "operasi kill / block IP / webhook (diaudit)",
                         "en": "kill / block IP / webhook operations (audited)"},

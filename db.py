@@ -541,13 +541,22 @@ def list_actions(limit=100):
     ]
 
 
-def rule_stats():
-    """Ringkasan semua rule: jumlah trigger + terakhir kali (untuk halaman Rules)."""
-    rule_names = ["new_listening_port", "ssh_bruteforce", "failed_services",
+_BUILTIN_RULES = ("new_listening_port", "ssh_bruteforce", "failed_services",
                   "portscan", "file_access", "execve_suspicious", "sudo_burst",
-                  "conn_spike", "file_integrity", "reverse_shell"]
+                  "conn_spike", "file_integrity", "reverse_shell",
+                  "suspicious_command", "suspicious_url", "ioc_connection")
+
+
+def rule_stats():
+    """Ringkasan rule: bawaan + eksternal (rules.json) + yang pernah memicu alert.
+
+    Rule eksternal ikut tampil walau belum terpicu (count 0) agar terlihat aktif.
+    """
+    external = {r["name"] for r in rules.load_rules() if r.get("name")}
+    names = set(_BUILTIN_RULES) | external
+    names.update(row[0] for row in _execute("SELECT DISTINCT rule FROM alerts") if row[0])
     out = []
-    for rule in rule_names:
+    for rule in sorted(names):
         row = _execute(
             "SELECT COUNT(*), MAX(ts), "
             "(SELECT severity FROM alerts a2 WHERE a2.rule=r.rule ORDER BY a2.id DESC LIMIT 1), "
@@ -560,6 +569,7 @@ def rule_stats():
             "last": row[1],
             "severity": row[2],
             "unseen_last": bool(row[3]),
+            "external": rule in external,
         })
     return out
 
@@ -611,4 +621,14 @@ if __name__ == "__main__":
     assert len(ch) == 1 and ch[0][0] == "modified", ch
     assert fim_status()["changes"][0]["change"] == "modified"
     print("[ok] db.py FIM baseline/detect valid")
+
+    # rule_stats: rule eksternal (rules.json) harus muncul walau belum terpicu
+    rules.DEFAULT_RULES = os.path.join(tempfile.mkdtemp(), "rules.json")
+    with open(rules.DEFAULT_RULES, "w") as fh:
+        json.dump([{"name": "my_custom", "source": "exec", "match": "x"}], fh)
+    rules._rules_cache = (None, [])
+    stats = {s["rule"]: s for s in rule_stats()}
+    assert "my_custom" in stats and stats["my_custom"]["external"], stats.keys()
+    assert "suspicious_url" in stats and not stats["suspicious_url"]["external"]
+    print("[ok] db.py rule_stats (bawaan + eksternal) valid")
 
