@@ -17,6 +17,9 @@ Format rule (array):
 Format allowlist (objek):
   {"ips": ["10.0.0.5"], "procs": ["backup"], "rules": ["conn_spike"], "paths": ["^/etc/ssl/"]}
   - ips/procs/rules: exact match; paths: regex pada path.
+
+Format threat-intel lokal (objek) — NW_IOC_FILE / iocs.json:
+  {"domains": ["evil.tk"], "ips": ["203.0.113.9"], "regex": ["(?i)\\.top$"]}
 """
 import json
 import os
@@ -25,6 +28,7 @@ import re
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RULES = os.environ.get("NW_RULES_FILE", os.path.join(_HERE, "rules.json"))
 DEFAULT_ALLOW = os.environ.get("NW_ALLOWLIST_FILE", os.path.join(_HERE, "allowlist.json"))
+DEFAULT_IOC = os.environ.get("NW_IOC_FILE", os.path.join(_HERE, "iocs.json"))
 
 
 def _read(path):
@@ -60,6 +64,7 @@ def _mtime(path):
 
 _rules_cache = (None, [])
 _allow_cache = (None, None)
+_ioc_cache = (None, None)
 
 
 def load_rules(path=None):
@@ -94,6 +99,27 @@ def load_allowlist(path=None):
     return result
 
 
+def load_iocs(path=None):
+    """Threat-intel lokal: {"domains":[...], "ips":[...], "regex":[...]}.
+
+    domains/ips = exact (case-insensitive untuk domain); regex diuji ke host.
+    """
+    global _ioc_cache
+    p = path or DEFAULT_IOC
+    mt = _mtime(p)
+    if _ioc_cache[1] is not None and _ioc_cache[0] == mt:
+        return _ioc_cache[1]
+    data = _load_file(p)
+    data = data if isinstance(data, dict) else {}
+    result = {
+        "domains": {str(d).lower() for d in (data.get("domains") or [])},
+        "ips": set(data.get("ips") or []),
+        "regex": [re.compile(x) for x in (data.get("regex") or [])],
+    }
+    _ioc_cache = (mt, result)
+    return result
+
+
 def matches(rule, value):
     """True bila `value` cocok dengan pola regex rule (pola rusak -> False)."""
     try:
@@ -117,4 +143,10 @@ if __name__ == "__main__":
         json.dump({"ips": ["10.0.0.5"], "paths": ["^/etc/ssl/"]}, f)
     al = load_allowlist(ap)
     assert "10.0.0.5" in al["ips"] and al["paths"][0].search("/etc/ssl/x.pem")
-    print("[ok] rules.py load/match/allowlist valid")
+    ip_ = os.path.join(d, "i.json")
+    with open(ip_, "w") as f:
+        json.dump({"domains": ["Evil.TK"], "ips": ["203.0.113.9"], "regex": [r"\.top$"]}, f)
+    io = load_iocs(ip_)
+    assert "evil.tk" in io["domains"] and "203.0.113.9" in io["ips"]
+    assert io["regex"][0].search("x.top")
+    print("[ok] rules.py load/match/allowlist/iocs valid")

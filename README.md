@@ -61,6 +61,7 @@ Tailwind CSS disajikan **lokal** dari `static/tailwind.js` (offline; fallback ke
 | `NW_FIM_INTERVAL` | `3600` | jeda antar pemeriksaan FIM (detik) |
 | `NW_FIM_MAX_BYTES` / `NW_FIM_RETENTION_DAYS` | `5000000` / `30` | batas ukuran file di-hash / lama simpan riwayat FIM |
 | `NW_RULES_FILE` / `NW_ALLOWLIST_FILE` | `rules.json` / `allowlist.json` | berkas aturan eksternal & allowlist (relatif direktori proyek) |
+| `NW_IOC_FILE` | `iocs.json` | daftar threat-intel lokal (`domains`/`ips`/`regex`) |
 | `NW_WEBHOOK_URL` | — | webhook eksternal (Slack/Discord/Telegram/BOT) utk kirim alert |
 | `NW_AUDITD_WATCH_PATH` | `/etc,/var/spool/cron/crontabs` | path dipantau auditd (pisah koma); kosong = nonaktif |
 | `NW_AUTH_USER` / `NW_AUTH_PASS` | `admin` / — | Basic auth dashboard; `NW_AUTH_PASS` kosong = auth nonaktif |
@@ -211,6 +212,9 @@ Yang dibagikan/tambahan pada container:
 | `reverse_shell` | `exec_events` + `network_events` | shell/net-tool (sh/bash/nc/socat/…) punya koneksi keluar ke IP non-loopback |
 | `sudo_burst` | `journalctl -g "sudo:"` | ≥ 15 pemakaian sudo dalam window |
 | `conn_spike` | agregasi `network_events` per IP | lonjakan koneksi > 4× rata-rata harian |
+| `suspicious_command` | `exec_events` (argv) | pipe ke shell, `curl\|wget \| sh`, `nc -e`, download ke `/tmp`, `chmod +x /tmp` |
+| `suspicious_url` | `exec_events` (argv) | URL di command: cocok IoC, host berupa IP mentah, TLD berisiko, domain acak (DGA) |
+| `ioc_connection` | `network_events` peer vs IoC | koneksi keluar ke IP di `iocs.json` |
 
 Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca). Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu. Bila `NW_WEBHOOK_URL` diisi, setiap alert baru di-POST sebagai JSON `{"text": ...}` ke URL tersebut (Slack/Discord/Telegram/inbound webhook).
 
@@ -233,6 +237,22 @@ Deteksi tambahan ditulis **tanpa mengubah kode** lewat `rules.json` (atau `.yml`
 
 **Allowlist** (`allowlist.json`, lihat `allowlist.example.json`) meredam false-positive:
 `{"ips": [...], "procs": [...], "rules": [...], "paths": ["regex", ...]}` — `ips`/`procs`/`rules` exact-match, `paths` regex. Efek: IP di `ips` ditolak `block`, proc di `procs` diabaikan `execve_suspicious`, path di `paths` diabaikan FIM, rule di `rules` tidak pernah alert. Berkas dimuat ulang otomatis saat berubah.
+
+## Threat-intel & command mencurigakan
+
+Tiga rule bawaan mendeteksi command tak biasa (sumber `exec_events.argv`) dan koneksi ke IP jahat:
+
+- `suspicious_command` — pipe ke shell (`… | bash`), download-lalu-eksekusi (`curl … | sh`), `nc -e`, download ke dir temporer, `chmod +x` di `/tmp`, abaikan verifikasi TLS.
+- `suspicious_url` — URL di command: cocok daftar IoC, host berupa **IP mentah**, TLD berisiko tinggi (`.tk/.top/.xyz/…`), atau domain tampak acak (heuristik DGA).
+- `ioc_connection` — koneksi keluar (`network_events.peer`) ke IP di daftar IoC.
+
+Daftar IoC lokal (`iocs.json`, lihat `iocs.example.json`; override via `NW_IOC_FILE`):
+
+```json
+{"domains": ["evil.tk"], "ips": ["203.0.113.9"], "regex": ["(?i)\\.(?:top|xyz)$"]}
+```
+
+`domains`/`ips` exact-match (domain case-insensitive), `regex` diuji ke host. Dimuat ulang otomatis saat berubah. Redam false-positive lewat `allowlist.json` (`procs` untuk `suspicious_command`, `rules` untuk mematikan rule tertentu). **Tanpa `iocs.json`**, `ioc_connection` nonaktif dan `suspicious_url` hanya memakai heuristik (IP mentah/TLD/DGA).
 
 ## Respons aktif
 

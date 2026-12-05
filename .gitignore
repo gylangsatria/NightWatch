@@ -4,3 +4,4 @@ __pycache__
 data/
 rules.json
 allowlist.json
+iocs.json
