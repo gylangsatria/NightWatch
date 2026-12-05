@@ -1,13 +1,33 @@
+import hmac
 import os
-from flask import Flask, render_template, jsonify, request
+from urllib.parse import urlparse
+from flask import Flask, render_template, jsonify, request, Response
 import logcollector as lc
 import db
 import monitor
 import translations
 
+AUTH_USER = os.environ.get("NW_AUTH_USER", "admin")
+AUTH_PASS = os.environ.get("NW_AUTH_PASS", "")           # kosong = auth nonaktif
+ALLOW_ACTIONS = os.environ.get("NW_ALLOW_ACTIONS", "0") == "1"
+
 db.init()
 app = Flask(__name__)
 monitor.start()  # scheduler kontinyu (NW_SCHEDULER=0 untuk nonaktif)
+
+@app.before_request
+def _guard():
+    """Basic auth (bila NW_AUTH_PASS diisi) + tolak POST lintas-situs (CSRF)."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("Origin") or request.headers.get("Referer")
+        if origin and urlparse(origin).netloc and urlparse(origin).netloc != request.host:
+            return jsonify({"ok": False, "error": "cross-site ditolak"}), 403
+    if AUTH_PASS:
+        a = request.authorization
+        if not (a and hmac.compare_digest(a.username or "", AUTH_USER)
+                and hmac.compare_digest(a.password or "", AUTH_PASS)):
+            return Response("auth required", 401,
+                            {"WWW-Authenticate": 'Basic realm="NightWatch"'})
 
 @app.context_processor
 def inject_i18n():
@@ -73,7 +93,7 @@ def page_search():
 # ========== API untuk auto-refresh / AJAX ==========
 @app.route("/api/summary")
 def api_summary():
-    data = lc.summary()
+    data = dict(lc.summary())        # salin: cache kolektor tidak boleh dimutasi
     data["unseen_alerts"] = db.unseen_count()
     return jsonify(data)
 
@@ -112,8 +132,17 @@ def api_rules():
 
 @app.route("/api/action", methods=["POST"])
 def api_action():
-    """Respons aktif: {'action':'kill','pid':N} | {'action':'block','ip':'x'}."""
+    """Respons aktif: kill / block / unblock.
+
+    Nonaktif kecuali NW_ALLOW_ACTIONS=1, dan wajib 'confirm':'yes' agar tidak
+    terpicu tanpa sengaja.
+    """
+    if not ALLOW_ACTIONS:
+        return jsonify({"ok": False,
+                        "error": "aksi aktif dinonaktifkan (set NW_ALLOW_ACTIONS=1)"}), 403
     payload = request.get_json(silent=True) or {}
+    if payload.get("confirm") != "yes":
+        return jsonify({"ok": False, "error": "butuh konfirmasi (confirm=yes)"}), 400
     action = payload.get("action", "")
     result = monitor.dispatch(action, payload)
     return jsonify({"ok": True, "action": action, **result})

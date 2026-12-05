@@ -11,18 +11,18 @@
 } %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
   <div>
-    <p class="text-sm text-slate-400">Aturan aktif: <code class="text-emerald-400">new_listening_port</code>, <code class="text-emerald-400">ssh_bruteforce</code>, <code class="text-emerald-400">failed_services</code></p>
-    <p class="text-xs text-slate-500">Cooldown 5 menit/rule; tersimpan di SQLite.</p>
+    <p class="text-sm text-slate-400">{{ t('active_rules') }} <code class="text-emerald-400">new_listening_port</code>, <code class="text-emerald-400">ssh_bruteforce</code>, <code class="text-emerald-400">failed_services</code></p>
+    <p class="text-xs text-slate-500">{{ t('cooldown_note') }}</p>
   </div>
   <div class="flex gap-2">
-    <button onclick="markAll()" class="text-xs px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200">Tandai semua dibaca</button>
+    <button onclick="markAll()" class="text-xs px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200">{{ t('mark_all_read') }}</button>
   </div>
 </div>
 
 <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
   <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-    <h3 class="font-semibold text-slate-200">Log Alert</h3>
-    <span id="alert-unseen" class="text-xs text-rose-400">0 belum dibaca</span>
+    <h3 class="font-semibold text-slate-200">{{ t('alert_log') }}</h3>
+    <span id="alert-unseen" class="text-xs text-rose-400">0 {{ t('unseen_suffix') }}</span>
   </div>
   <div id="alert-list">
     {% if data %}
@@ -40,7 +40,7 @@
       </div>
       {% endfor %}
     {% else %}
-      <div class="px-4 py-10 text-center text-slate-500 text-sm">Belum ada alert.</div>
+      <div class="px-4 py-10 text-center text-slate-500 text-sm">{{ t('no_alerts') }}</div>
     {% endif %}
   </div>
 </div>
@@ -48,7 +48,7 @@
 
 {% block scripts %}
 <script>
-  // Tandai semua sebagai dibaca
+  // Mark all as read
   async function markAll() {
     await fetch('/api/alerts/seen', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
     location.reload();
@@ -57,13 +57,13 @@
     await fetch('/api/alerts/seen', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id}) });
     location.reload();
   }
-  // Perbarui jumlah belum dibaca secara berkala
+  // Periodically refresh the unread count
   setInterval(async () => {
     try {
       const r = await fetch('/api/alerts?unseen=1');
       if (!r.ok) return;
       const d = await r.json();
-      document.getElementById('alert-unseen').textContent = d.unseen + ' belum dibaca';
+      document.getElementById('alert-unseen').textContent = d.unseen + ' ' + {{ t('unseen_suffix')|tojson }};
     } catch(e){}
   }, 15000);
 </script>

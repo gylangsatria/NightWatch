@@ -6,7 +6,27 @@ import os
 import re
 import subprocess
 import shutil
+import time
 from datetime import datetime
+
+_cache = {}
+
+
+def cached(ttl):
+    """Memo sederhana: pakai ulang hasil kolektor dalam `ttl` detik."""
+    def deco(fn):
+        def wrap(*a, **k):
+            key = (fn.__name__, a, tuple(sorted(k.items())))
+            hit = _cache.get(key)
+            now = time.monotonic()
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+            val = fn(*a, **k)
+            _cache[key] = (now, val)
+            return val
+        wrap.__name__ = fn.__name__
+        return wrap
+    return deco
 
 
 # ========== Helper ==========
@@ -62,21 +82,28 @@ def _disk():
     return run(["df", "-h", "/", "/home"])
 
 
+@cached(5)
+def failed_services():
+    return run(["systemctl", "list-units", "--failed", "--no-pager", "--no-legend"])
+
+
+@cached(5)
 def summary():
     return {
         "hostname": hostname(),
-        "kernel":   run(["uname", "-r"])[0] if run(["uname", "-r"]) else "-",
+        "kernel":   (run(["uname", "-r"]) or ["-"])[0],
         "uptime":   " ".join(run(["uptime", "-p"])) or "-",
         "time":     datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "who":      run(["who"]),
         "last":     run(["last", "-n", "8"])[:-1],   # buang baris wtmp kosong
         "lastb":    run(["lastb", "-n", "8"], use_sudo=True)[:8] if have("lastb") else [],
-        "failed_services": run(["systemctl", "list-units", "--failed", "--no-pager", "--no-legend"]),
+        "failed_services": failed_services(),
         "disk":     _disk(),
     }
 
 
 # ========== Auth ==========
+@cached(5)
 def auth(since="24 hours ago"):
     return {
         "journal": run([
@@ -89,6 +116,7 @@ def auth(since="24 hours ago"):
 
 
 # ========== Syslog ==========
+@cached(5)
 def syslog(since="2 hours ago"):
     return {
         "errors": run(["journalctl", "--since", since, "-p", "err", "--no-pager", "-n", "200"]),
@@ -97,6 +125,7 @@ def syslog(since="2 hours ago"):
 
 
 # ========== Audit ==========
+@cached(10)
 def audit():
     if not have("ausearch"):
         return {"available": False, "message": "alat audit tidak tersedia di image"}
@@ -112,6 +141,7 @@ def audit():
 
 
 # ========== Network ==========
+@cached(5)
 def network():
     return {
         "listening":   run(["ss", "-tulpn"]),
@@ -121,6 +151,7 @@ def network():
 
 
 # ========== Processes ==========
+@cached(5)
 def processes():
     return {
         "top_cpu":  run(["ps", "aux", "--sort=-%cpu"])[:20],
@@ -160,6 +191,7 @@ def _fish_commands(home, tail=200):
     return cmds[-tail:]
 
 
+@cached(10)
 def history():
     homes = _homes()
     bash = [l for h in homes for l in read_file(os.path.join(h, ".bash_history"), tail=100)]
@@ -174,6 +206,7 @@ def history():
 
 
 # ========== Packages ==========
+@cached(10)
 def packages():
     return {
         "dpkg":        read_file("/var/log/dpkg.log", tail=100),

@@ -5,7 +5,7 @@
 {% block content %}
 {% set sv = data or {} %}
 <div class="mb-4 rounded-xl bg-slate-900 border border-slate-800 px-4 py-3 text-xs text-slate-400">
-  User yang di-scan:
+  {{ t('scanned_users') }}
   {% for u in (sv.get('users') or []) %}
     <span class="inline-block rounded px-2 py-0.5 bg-slate-800 text-slate-300 mr-1">{{ u }}</span>
   {% endfor %}
@@ -15,23 +15,23 @@
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
       <h3 class="font-semibold text-slate-200">bash_history</h3>
-      <p class="text-xs text-slate-500">200 baris terakhir (semua user)</p>
+      <p class="text-xs text-slate-500">{{ t('last_200_all_users') }}</p>
     </div>
     <pre id="hist-bash" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('bash') or []) }}</pre>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
       <h3 class="font-semibold text-slate-200">zsh_history</h3>
-      <p class="text-xs text-slate-500">200 baris terakhir</p>
+      <p class="text-xs text-slate-500">{{ t('last_200_lines') }}</p>
     </div>
-    <pre id="hist-zsh" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('zsh') or []) if (sv.get('zsh') or []) else 'Tidak ada file .zsh_history' }}</pre>
+    <pre id="hist-zsh" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('zsh') or []) if (sv.get('zsh') or []) else t('no_zsh') }}</pre>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
     <div class="px-4 py-3 border-b border-slate-800">
       <h3 class="font-semibold text-slate-200">fish_history</h3>
-      <p class="text-xs text-slate-500">200 baris terakhir (semua user, dari .local/share/fish)</p>
+      <p class="text-xs text-slate-500">{{ t('last_200_fish') }}</p>
     </div>
-    <pre id="hist-fish" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('fish') or []) if (sv.get('fish') or []) else 'Tidak ada file fish_history' }}</pre>
+    <pre id="hist-fish" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('fish') or []) if (sv.get('fish') or []) else t('no_fish') }}</pre>
   </div>
 </div>
 {% endblock %}

@@ -53,10 +53,36 @@ Halaman di-refresh otomatis setiap 10–15 detik lewat endpoint API `/api/*`. Sn
 | `NW_EVENT_RETENTION_DAYS` / `NW_ALERT_RETENTION_DAYS` | `7` / `90` | lama simpan event & alert |
 | `NW_WEBHOOK_URL` | — | webhook eksternal (Slack/Discord/Telegram/BOT) utk kirim alert |
 | `NW_AUDITD_WATCH_PATH` | `/etc` | path dipantau auditd (pisah koma); kosong = nonaktif |
+| `NW_AUTH_USER` / `NW_AUTH_PASS` | `admin` / — | Basic auth dashboard; `NW_AUTH_PASS` kosong = auth nonaktif |
+| `NW_ALLOW_ACTIONS` | `0` | `1` = aktifkan kill/block (respons aktif); default nonaktif |
+| `NW_LANG` | `id` | bahasa default UI + bahasa pesan alert (`id`/`en`) |
 
 ---
 
-## Menjalankan secara lokal
+## Menjalankan secara lokal (install di host)
+
+Cara cepat — pasang venv, deps, dan service systemd sekaligus:
+
+```bash
+chmod +x install.sh && ./install.sh
+# service jalan sebagai root di http://127.0.0.1:5000
+# kelola: systemctl status|stop|restart nightwatch
+```
+
+`install.sh` memakai `sudo` otomatis untuk `apt` (paket `lsof`, `auditd`, `iptables`, dll.) dan pemasangan unit `nightwatch.service`. Tanpa systemd, venv tetap dibuat dan bisa dijalankan manual.
+
+Cek komponen sebelum/sesudah pasang (non-destruktif; keluar `1` bila ada yang wajib hilang):
+
+```bash
+./check.sh
+```
+
+Hapus total (service + venv + data + container bila ada):
+
+```bash
+./uninstall.sh        # minta konfirmasi
+./uninstall.sh -y     # tanpa konfirmasi
+```
 
 ```bash
 python3 -m venv .venv
@@ -68,6 +94,21 @@ python3 -m venv .venv
 Semua perintah berjalan tanpa `sudo` bila user sudah `root`. Bila bukan root, perintah yang butuh akses (mis. `lastb`, `dmesg`) otomatis memakai `sudo -n` — pastikan user memiliki hak tanpa kata sandi (`sudo` non-interactive).
 
 ---
+
+## Keamanan (terutama saat jalan sebagai root)
+
+App ini bisa `kill` proses dan mengubah `iptables` host, jadi jalankan dengan pengaman berikut:
+
+- **Auth**: isi `NW_AUTH_PASS` → seluruh halaman dilindungi HTTP Basic. `install.sh` membuat password acak di `/etc/nightwatch.env` (mode `600`).
+- **Bind lokal**: biarkan `HOST=127.0.0.1` (default). Jangan expose `:5000`; pakai reverse proxy ber-auth bila perlu.
+- **Aksi destruktif nonaktif**: `NW_ALLOW_ACTIONS=0` (default) → `/api/action` menolak `kill`/`block`. Nyalakan hanya bila memang butuh.
+- **Konfirmasi wajib**: `/api/action` butuh `"confirm":"yes"` di body; UI juga menampilkan dialog konfirmasi.
+- **Anti-CSRF**: request `POST`/`PUT`/`DELETE` lintas-situs ditolak (cek `Origin`/`Referer`).
+- **Block reversibel**: `block` menambah DROP ke chain khusus `NW_BLOCK` (bukan `INPUT` langsung), jadi rule lain tidak tersentuh. Batalkan dengan `{"action":"unblock","ip":"x","confirm":"yes"}`.
+- **Validasi input**: `ip` diverifikasi via `ipaddress` (stdlib), `pid` harus `> 1` (tolak init/self).
+- **Hardening systemd**: unit memakai `NoNewPrivileges=yes` dan `ProtectHome=read-only`.
+
+Alternatif paling aman: jalankan sebagai user non-root + `NOPASSWD` terbatas (lihat batasan di atas) agar bug/exploit tidak otomatis = root.
 
 ## Menjalankan dengan Docker (lihat kondisi HOST)
 

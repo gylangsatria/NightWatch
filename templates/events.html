@@ -6,21 +6,21 @@
 {% set sv = data or [] %}
 <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
   <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center gap-3 justify-between">
-    <h3 class="font-semibold text-slate-200">Koneksi (riwayat SQLite)</h3>
-    <input id="ev-q" placeholder="cari proc / ip / port…"
+    <h3 class="font-semibold text-slate-200">{{ t('conn_history') }}</h3>
+    <input id="ev-q" placeholder="{{ t('filter_placeholder') }}"
            class="bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-200 w-64 focus:outline-none focus:border-emerald-500">
   </div>
   <div class="overflow-x-auto">
     <table class="w-full text-xs text-left">
       <thead class="text-slate-500 uppercase text-[10px] tracking-wide">
         <tr>
-          <th class="py-2 px-3">Waktu</th>
-          <th class="py-2 px-3">State</th>
-          <th class="py-2 px-3">Proses</th>
-          <th class="py-2 px-3">PID</th>
-          <th class="py-2 px-3">Lokal</th>
-          <th class="py-2 px-3">Peer</th>
-          <th class="py-2 px-3">Aksi</th>
+          <th class="py-2 px-3">{{ t('th_time') }}</th>
+          <th class="py-2 px-3">{{ t('th_state') }}</th>
+          <th class="py-2 px-3">{{ t('th_proc') }}</th>
+          <th class="py-2 px-3">{{ t('th_pid') }}</th>
+          <th class="py-2 px-3">{{ t('th_local') }}</th>
+          <th class="py-2 px-3">{{ t('th_peer') }}</th>
+          <th class="py-2 px-3">{{ t('th_action') }}</th>
         </tr>
       </thead>
       <tbody id="ev-body" class="text-slate-300">
@@ -43,7 +43,7 @@
     </table>
   </div>
 </div>
-<p class="mt-2 text-xs text-amber-400/80">Aksi respons aktif membutuhkan izin sudo/iptables dan menyerang host secara langsung — gunakan dengan hati-hati.</p>
+<p class="mt-2 text-xs text-amber-400/80">{{ t('events_warning') }}</p>
 <div id="ev-result" class="mt-2 text-xs text-emerald-400"></div>
 {% endblock %}
 
@@ -69,8 +69,8 @@
   }
   document.getElementById('ev-q').addEventListener('input', e => load(e.target.value));
   async function doKill(pid, name) {
-    if (!confirm('Kill -9 proses ' + name + ' (pid ' + pid + ')?')) return;
-    const r = await fetch('/api/action', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'kill', pid, name}) });
+    if (!confirm({{ t('kill_confirm_pre')|tojson }} + name + ' (pid ' + pid + ')?')) return;
+    const r = await fetch('/api/action', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'kill', pid, name, confirm:'yes'}) });
     const d = await r.json();
     document.getElementById('ev-result').textContent = 'kill: ' + (d.result || '-');
   }

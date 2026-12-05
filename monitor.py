@@ -9,15 +9,18 @@ ke tabel `actions`:
   kill  : terminate_proc(pid, name)  -> kill -9
   block : block_ip(ip)               -> iptables -A INPUT -s IP -j DROP
 """
+import ipaddress
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.request
 
 import logcollector as lc
 import db
+import translations
 
 _IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
 _EXE = re.compile(r'exe="([^"]+)"')
@@ -107,7 +110,8 @@ def check_file_access():
     exes = sorted({m.group(1) for line in lines[-20:] for m in [_EXE.search(line)]
                    if m})
     db.add_alert("medium", "file_access",
-                 f"{count - prev} akses baru ke {', '.join(paths[:3])}",
+                 translations.fmt("alert_file_access", n=count - prev,
+                                  paths=", ".join(paths[:3])),
                  "exe: " + ", ".join(exes or ["?"]))
 
 
@@ -129,7 +133,7 @@ def check_execve_suspicious():
         return
     shown = sorted(set(susp))[:5]
     db.add_alert("high", "execve_suspicious",
-                 f"{count - prev} eksekusi mencurigakan (tmp/devshm)",
+                 translations.fmt("alert_execve", n=count - prev),
                  "binary: " + ", ".join(shown))
 
 
@@ -145,8 +149,9 @@ def check_portscan():
     suspects = {h: ps for h, ps in counts.items() if len(ps) > db.PORTSCAN_MAXPORTS}
     for h, ps in list(suspects.items()):
         db.add_alert("high", "portscan",
-                     f"Kemungkinan port scan dari {h} ({len(ps)} port)",
-                     "port lokal: " + ", ".join(sorted(ps)[:10]))
+                     translations.fmt("alert_portscan", ip=h, n=len(ps)),
+                     translations.fmt("detail_local_ports",
+                                      ports=", ".join(sorted(ps)[:10])))
 
 
 def _parse_estab(lines):
@@ -171,7 +176,8 @@ def check_sudo_burst():
         cmds = sorted({re.search(r"(sudo:.+)$", l).group(1) for l in sudo
                        if re.search(r"(sudo:.+)$", l)})[:5]
         db.add_alert("medium", "sudo_burst",
-                     f"{len(sudo)} pemakaian sudo dalam {db.SUDO_WINDOW}",
+                     translations.fmt("alert_sudo_burst", n=len(sudo),
+                                      window=db.SUDO_WINDOW),
                      "; ".join(cmds) if cmds else None)
 
 
@@ -196,26 +202,73 @@ def check_conn_spike():
         )[0][0]
         if avg and cnt >= avg * db.BASELINE_FACTOR and cnt >= 10:
             db.add_alert("medium", "conn_spike",
-                         f"Lonjakan koneksi dari {h}: {cnt} dalam "
-                         f"{db.BASELINE_MINS} mnt (rata2 {int(avg)}/hari)")
+                         translations.fmt("alert_conn_spike", ip=h, n=cnt,
+                                          mins=db.BASELINE_MINS, avg=int(avg)))
 
 
 # ========== Respons aktif ==========
+_BLOCK_CHAIN = "NW_BLOCK"
+
+
+def _valid_ip(ip):
+    try:
+        ipaddress.ip_address(ip)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _iptables_rc(*args):
+    """Jalankan iptables, kembalikan exit code (0 = sukses)."""
+    cmd = ["iptables", *args]
+    if os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + cmd
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=10).returncode
+    except Exception:
+        return 1
+
+
 def terminate_proc(pid, name="?"):
-    out = lc.run(["kill", "-9", str(pid)], use_sudo=True)
-    result = "ok" if not out else "; ".join(out)
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        pid = -1
+    if pid <= 1:                    # 0/1/negatif = init/self, tolak
+        result = "pid tidak valid"
+    else:
+        out = lc.run(["kill", "-9", str(pid)], use_sudo=True)
+        result = "ok" if not out else "; ".join(out)
     db.log_action("web", "kill_9", f"{name}({pid})", result)
     return result
 
 
 def block_ip(ip):
-    if not lc.have("iptables"):
+    """Tambah DROP ke chain NW_BLOCK agar tidak mengacak rule iptables lain."""
+    if not _valid_ip(ip):
+        result = "IP tidak valid"
+    elif not lc.have("iptables"):
         result = "iptables tidak tersedia"
     else:
-        out = lc.run(["iptables", "-A", "INPUT", "-s", ip, "-j", "DROP"],
-                     use_sudo=True)
-        result = "ok" if not out else "; ".join(out)
+        _iptables_rc("-N", _BLOCK_CHAIN)                        # buat bila belum ada
+        if _iptables_rc("-C", "INPUT", "-j", _BLOCK_CHAIN) != 0:
+            _iptables_rc("-A", "INPUT", "-j", _BLOCK_CHAIN)     # sambungkan sekali
+        result = "ok" if _iptables_rc("-I", _BLOCK_CHAIN, "1", "-s", ip,
+                                      "-j", "DROP") == 0 else "gagal"
     db.log_action("web", "block_ip", ip, result)
+    return result
+
+
+def unblock_ip(ip):
+    if not _valid_ip(ip):
+        result = "IP tidak valid"
+    elif not lc.have("iptables"):
+        result = "iptables tidak tersedia"
+    else:
+        result = "ok" if _iptables_rc("-D", _BLOCK_CHAIN, "-s", ip,
+                                      "-j", "DROP") == 0 else "rule tidak ditemukan"
+    db.log_action("web", "unblock_ip", ip, result)
     return result
 
 
@@ -227,6 +280,8 @@ def dispatch(action, payload):
                                          payload.get("name", "?"))}
     if a == "block":
         return {"result": block_ip(payload.get("ip"))}
+    if a == "unblock":
+        return {"result": unblock_ip(payload.get("ip"))}
     return {"result": f"action tidak dikenal: {a}"}
 
 

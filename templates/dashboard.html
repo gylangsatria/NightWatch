@@ -17,52 +17,52 @@
     <p id="card-time" class="text-xs text-slate-500 tabular-nums">{{ sv.get('time', '-') }}</p>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
-    <p class="text-xs uppercase tracking-wide text-slate-500">Failed Services</p>
+    <p class="text-xs uppercase tracking-wide text-slate-500">{{ t('failed_services_title') }}</p>
     <p id="card-failed" class="mt-1 text-xl font-semibold {{ 'text-rose-400' if (sv.get('failed_services') or [])|length > 1 else 'text-emerald-400' }}">
       {{ failed }}
     </p>
-    <p class="text-xs text-slate-500">unit yang gagal</p>
+    <p class="text-xs text-slate-500">{{ t('units_failed') }}</p>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800 p-4">
-    <p class="text-xs uppercase tracking-wide text-slate-500">Sessions Login</p>
+    <p class="text-xs uppercase tracking-wide text-slate-500">{{ t('sessions_login') }}</p>
     <p id="card-who" class="mt-1 text-xl font-semibold text-slate-100">{{ (sv.get('who') or [])|length }}</p>
-    <p class="text-xs text-slate-500">pengguna aktif</p>
+    <p class="text-xs text-slate-500">{{ t('active_users') }}</p>
   </div>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-      <h3 class="font-semibold text-slate-200">Sesi Aktif</h3>
-      <span id="who-count" class="text-xs text-slate-500">{{ (sv.get('who') or [])|length }} pengguna</span>
+      <h3 class="font-semibold text-slate-200">{{ t('active_sessions') }}</h3>
+      <span id="who-count" class="text-xs text-slate-500">{{ (sv.get('who') or [])|length }} {{ t('users_suffix') }}</span>
     </div>
     <pre id="who-list" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('who') or []) }}</pre>
   </div>
 
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-slate-200">Login Terakhir</h3>
+      <h3 class="font-semibold text-slate-200">{{ t('last_logins') }}</h3>
     </div>
     <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('last') or []) }}</pre>
   </div>
 
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-rose-400">Percobaan Login Gagal</h3>
+      <h3 class="font-semibold text-rose-400">{{ t('failed_logins') }}</h3>
     </div>
-    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join((sv.get('lastb') or [])) if (sv.get('lastb') or []) else 'Tidak ada data (butuh akses read /var/log/btmp)' }}</pre>
+    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join((sv.get('lastb') or [])) if (sv.get('lastb') or []) else t('no_btmp') }}</pre>
   </div>
 
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-slate-200">Service Gagal</h3>
+      <h3 class="font-semibold text-slate-200">{{ t('failed_services_title') }}</h3>
     </div>
-    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('failed_services') or []) if (sv.get('failed_services') or []) else 'Tidak ada service yang gagal' }}</pre>
+    <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('failed_services') or []) if (sv.get('failed_services') or []) else t('no_failed_services') }}</pre>
   </div>
 
   <div class="rounded-xl bg-slate-900 border border-slate-800 lg:col-span-2">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-slate-200">Penggunaan Disk</h3>
+      <h3 class="font-semibold text-slate-200">{{ t('disk_usage') }}</h3>
     </div>
     <div class="p-4 overflow-x-auto">
       <table class="w-full text-xs text-left">
@@ -104,8 +104,8 @@
       set('card-failed', failed);
       set('card-who', (d.who || []).length);
       set('who-list', (d.who || []).join('\n'));
-      set('who-count', (d.who || []).length + ' pengguna');
-    } catch(e){ /* abaikan saat API sibuk */ }
+      set('who-count', (d.who || []).length + ' ' + {{ t('users_suffix')|tojson }});
+    } catch(e){ /* ignore when API is busy */ }
   }
   setInterval(refresh, 10000);
 </script>

@@ -50,7 +50,7 @@
       {% endfor %}
     </nav>
     <div class="px-5 py-4 border-t border-slate-800 text-[11px] text-slate-500">
-      NightWatch v1.0
+      NightWatch v1.1
     </div>
   </aside>
 
@@ -106,14 +106,14 @@
     }
     tick(); setInterval(tick, 1000);
 
-    // Pilih bahasa: tulis cookie lalu muat ulang
+    // Language switch: write cookie then reload
     const langSelect = document.getElementById('lang-select');
     if (langSelect) langSelect.addEventListener('change', () => {
       document.cookie = 'lang=' + langSelect.value + ';path=/;max-age=31536000';
       location.reload();
     });
 
-    // Badge jumlah alert belum dibaca (nilai via API agar selalu terkini)
+    // Unread alert badge count (via API so it stays current)
     async function refreshBadge(){
       try {
         const r = await fetch('/api/alerts?unseen=1');

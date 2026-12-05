@@ -8,20 +8,20 @@
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
       <h3 class="font-semibold text-rose-400">Top CPU</h3>
-      <p class="text-xs text-slate-500">ps aux, 20 teratas</p>
+      <p class="text-xs text-slate-500">{{ t('top_20') }}</p>
     </div>
     <pre id="proc-cpu" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('top_cpu') or []) }}</pre>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-emerald-400">Top Memori</h3>
-      <p class="text-xs text-slate-500">ps aux, 20 teratas</p>
+      <h3 class="font-semibold text-emerald-400">{{ t('top_mem') }}</h3>
+      <p class="text-xs text-slate-500">{{ t('top_20') }}</p>
     </div>
     <pre id="proc-mem" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('top_mem') or []) }}</pre>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-slate-200">Proses Pengguna Saat Ini</h3>
+      <h3 class="font-semibold text-slate-200">{{ t('current_user_procs') }}</h3>
       <p class="text-xs text-slate-500">pid, ppid, stat, etime, cmd</p>
     </div>
     <pre id="proc-user" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('user_proc') or []) }}</pre>

@@ -11,10 +11,12 @@ import json
 import os
 import re
 import sqlite3
+import time
 import urllib.request
 from datetime import datetime
 
 import logcollector as lc
+import translations
 
 DB_PATH = os.environ.get(
     "NW_DB",
@@ -43,6 +45,7 @@ EVENT_RETENTION_DAYS = _envint("NW_EVENT_RETENTION_DAYS", 7)
 ALERT_RETENTION_DAYS = _envint("NW_ALERT_RETENTION_DAYS", 90)
 WEBHOOK_URL        = os.environ.get("NW_WEBHOOK_URL", "")  # Slack/Discord/Telegram/BOT webhook
 AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH", "/etc")
+SNAP_MIN_SECONDS   = _envint("NW_SNAPSHOT_MIN", 20)        # jeda minimum antar snapshot berat
 
 # ========== Regex helpers ==========
 _NETIDS = {"tcp", "udp", "udplite", "sctp", "dccp", "u_dgr", "u_str", "raw"}
@@ -85,6 +88,8 @@ def _parse(lines):
 def init():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     con = sqlite3.connect(DB_PATH)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
     con.executescript("""
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS listening_ports (
@@ -102,6 +107,10 @@ def init():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL, actor TEXT, action TEXT, target TEXT,
         result TEXT);
+      CREATE INDEX IF NOT EXISTS ix_ne_ts ON network_events(ts);
+      CREATE INDEX IF NOT EXISTS ix_lp_ts ON listening_ports(ts);
+      CREATE INDEX IF NOT EXISTS ix_alerts_ts ON alerts(ts);
+      CREATE INDEX IF NOT EXISTS ix_alerts_rule_seen ON alerts(rule, seen);
     """)
     con.commit()
     con.close()
@@ -135,32 +144,31 @@ def ensure():
 def ingest_network(listening_lines, established_lines):
     """Simpan snapshot listening + koneksi dan pruning row > 7 hari."""
     ensure()
-    for r in _parse(listening_lines):
-        _execute(
+    ts = _now()
+    lp = _parse(listening_lines)
+    con = sqlite3.connect(DB_PATH)
+    try:
+        con.executemany(
             "INSERT INTO listening_ports(ts,proto,addr,port,proc) VALUES(?,?,?,?,?)",
-            (_now(), r["proto"], r["local"], _port(r["local"]), r["proc"]),
+            [(ts, r["proto"], r["local"], _port(r["local"]), r["proc"]) for r in lp],
         )
-    for r in _parse(established_lines):
-        _execute(
+        con.executemany(
             "INSERT INTO network_events(ts,kind,proto,state,local,peer,proc,pid) "
             "VALUES(?,?,?,?,?,?,?,?)",
-            (_now(), "conn", r["proto"], r["state"], r["local"], r["peer"],
-             r["proc"], r["pid"]),
+            [(ts, "conn", r["proto"], r["state"], r["local"], r["peer"],
+              r["proc"], r["pid"]) for r in _parse(established_lines)],
         )
-    _execute(
-        "DELETE FROM listening_ports WHERE ts < datetime('now','localtime',?)",
-        (f"-{EVENT_RETENTION_DAYS} days",),
-    )
-    _execute(
-        "DELETE FROM network_events WHERE ts < datetime('now','localtime',?)",
-        (f"-{EVENT_RETENTION_DAYS} days",),
-    )
-    # pruning alert sesuai umur simpan (default 90 hari)
-    _execute(
-        "DELETE FROM alerts WHERE ts < datetime('now','localtime',?)",
-        (f"-{ALERT_RETENTION_DAYS} days",),
-    )
-    return _parse(listening_lines)
+        for tbl, days in (("listening_ports", EVENT_RETENTION_DAYS),
+                          ("network_events", EVENT_RETENTION_DAYS),
+                          ("alerts", ALERT_RETENTION_DAYS)):
+            con.execute(
+                f"DELETE FROM {tbl} WHERE ts < datetime('now','localtime',?)",
+                (f"-{days} days",),
+            )
+        con.commit()
+    finally:
+        con.close()
+    return lp
 
 
 def check_new_ports(lp):
@@ -181,7 +189,8 @@ def check_new_ports(lp):
     for p, proto in new:
         procs = ", ".join(sorted({r["proc"] for r in lp if _port(r["local"]) == p})) or "?"
         add_alert("medium", "new_listening_port",
-                  f"Port baru terbuka: {proto} :{p}", f"proses: {procs}")
+                  translations.fmt("alert_new_port", proto=proto, port=p),
+                  translations.fmt("detail_procs", procs=procs))
 
 
 def check_ssh_bruteforce(since=None, threshold=None):
@@ -197,8 +206,8 @@ def check_ssh_bruteforce(since=None, threshold=None):
     ips = sorted({ip for l in fail for ip in re.findall(_IPV4, l)})
     src = ", ".join(ips) if ips else "?"
     add_alert("high", "ssh_bruteforce",
-              f"{len(fail)} percobaan login SSH gagal dalam {since}",
-              f"dari IP: {src}")
+              translations.fmt("alert_ssh_brute", n=len(fail), window=since),
+              translations.fmt("detail_from_ip", ip=src))
 
 
 def check_failed_services(failed_list):
@@ -206,16 +215,26 @@ def check_failed_services(failed_list):
     if not names:
         return
     add_alert("medium", "failed_services",
-              f"{len(names)} service systemd gagal", ", ".join(names[:10]))
+              translations.fmt("alert_failed_services", n=len(names)),
+              ", ".join(names[:10]))
 
 
-def snapshot():
-    """Ambil snapshot network + jalankan seluruh rule alert. Panggil saat poll."""
+_last_snap = 0.0
+
+
+def snapshot(force=False):
+    """Ambil snapshot network + jalankan rule alert. Dibatasi SNAP_MIN_SECONDS
+    agar poll berulang tidak memicu kerja berat terus-menerus."""
+    global _last_snap
+    now = time.monotonic()
+    if not force and now - _last_snap < SNAP_MIN_SECONDS:
+        return
+    _last_snap = now
     net = lc.network()
     lp = ingest_network(net.get("listening") or [], net.get("established") or [])
     check_new_ports(lp)
     check_ssh_bruteforce()
-    check_failed_services((lc.summary().get("failed_services") or []))
+    check_failed_services(lc.failed_services())
 
 
 def add_alert(severity, rule, message, detail=None):

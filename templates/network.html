@@ -7,14 +7,14 @@
 <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-slate-200">Port Listening</h3>
+      <h3 class="font-semibold text-slate-200">{{ t('port_listening') }}</h3>
       <p class="text-xs text-slate-500">ss -tulpn</p>
     </div>
     <pre id="net-listening" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('listening') or []) }}</pre>
   </div>
   <div class="rounded-xl bg-slate-900 border border-slate-800">
     <div class="px-4 py-3 border-b border-slate-800">
-      <h3 class="font-semibold text-emerald-400">Koneksi Established</h3>
+      <h3 class="font-semibold text-emerald-400">{{ t('established_conn') }}</h3>
       <p class="text-xs text-slate-500">ss -tunp state established</p>
     </div>
     <pre id="net-established" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('established') or []) }}</pre>
@@ -22,9 +22,9 @@
   <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
     <div class="px-4 py-3 border-b border-slate-800">
       <h3 class="font-semibold text-slate-200">Open Files (lsof)</h3>
-      <p class="text-xs text-slate-500">lsof -i -P -n, 50 baris</p>
+      <p class="text-xs text-slate-500">{{ t('lsof_50_lines') }}</p>
     </div>
-    <pre id="net-lsof" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('lsof') or []) if (sv.get('lsof') or []) else 'lsof tidak terpasang' }}</pre>
+    <pre id="net-lsof" class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('lsof') or []) if (sv.get('lsof') or []) else t('lsof_missing') }}</pre>
   </div>
 </div>
 {% endblock %}

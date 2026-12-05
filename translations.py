@@ -1,4 +1,5 @@
-"""Terjemahan UI (EN/ID). Nav, judul, & heading; isi halaman menyusul di sini."""
+"""Terjemahan UI (EN/ID): nav, judul, heading, dan pesan alert."""
+import os
 
 # kode bahasa -> nama ditampilkan di selector
 LANGUAGES = {
@@ -6,7 +7,10 @@ LANGUAGES = {
     "en": "English",
 }
 
-DEFAULT = "id"
+# Bahasa default (UI awal & bahasa pesan alert yang di-generate scheduler).
+DEFAULT = os.environ.get("NW_LANG", "id")
+if DEFAULT not in LANGUAGES:
+    DEFAULT = "id"
 
 # key -> {lang: teks}
 STRINGS = {
@@ -39,6 +43,131 @@ STRINGS = {
     "tagline":   {"id": "Log & Monitor Keamanan", "en": "Log & Security Monitor"},
     "open_menu": {"id": "Buka menu",              "en": "Open menu"},
     "live":      {"id": "LIVE",                   "en": "LIVE"},
+
+    # Umum
+    "units_failed":          {"id": "unit yang gagal",              "en": "failed units"},
+    "sessions_login":        {"id": "Sesi Login",                   "en": "Login Sessions"},
+    "active_users":          {"id": "pengguna aktif",               "en": "active users"},
+    "active_sessions":       {"id": "Sesi Aktif",                   "en": "Active Sessions"},
+    "last_logins":           {"id": "Login Terakhir",               "en": "Recent Logins"},
+    "failed_logins":         {"id": "Percobaan Login Gagal",        "en": "Failed Login Attempts"},
+    "no_btmp":               {"id": "Tidak ada data (butuh akses read /var/log/btmp)",
+                              "en": "No data (needs read access to /var/log/btmp)"},
+    "failed_services_title": {"id": "Service Gagal",                "en": "Failed Services"},
+    "no_failed_services":    {"id": "Tidak ada service yang gagal", "en": "No failed services"},
+    "disk_usage":            {"id": "Penggunaan Disk",              "en": "Disk Usage"},
+    "users_suffix":          {"id": "pengguna",                     "en": "users"},
+    "last_100_lines":        {"id": "100 baris terakhir",           "en": "last 100 lines"},
+    "last_200_lines":        {"id": "200 baris terakhir",           "en": "last 200 lines"},
+
+    # Autentikasi
+    "auto_refresh_10s": {"id": "Perbarui otomatis tiap 10 detik", "en": "Auto-refreshes every 10 seconds"},
+
+    # Syslog
+    "error_journal": {"id": "Error Journal",             "en": "Journal Errors"},
+    "err_2h":        {"id": "level err, 2 jam terakhir", "en": "err level, last 2 hours"},
+
+    # Jaringan
+    "port_listening":   {"id": "Port Listening",          "en": "Listening Ports"},
+    "established_conn": {"id": "Koneksi Established",     "en": "Established Connections"},
+    "lsof_50_lines":    {"id": "lsof -i -P -n, 50 baris", "en": "lsof -i -P -n, 50 lines"},
+    "lsof_missing":     {"id": "lsof tidak terpasang",    "en": "lsof not installed"},
+
+    # Proses
+    "top_20":             {"id": "ps aux, 20 teratas",       "en": "ps aux, top 20"},
+    "top_mem":            {"id": "Top Memori",               "en": "Top Memory"},
+    "current_user_procs": {"id": "Proses Pengguna Saat Ini", "en": "Current User Processes"},
+
+    # Audit
+    "auditd_unavailable": {"id": "auditd tidak tersedia.", "en": "auditd is not available."},
+    "install_auditd":     {"id": "Pasang paket auditd di sistem untuk mengaktifkan fitur ini.",
+                           "en": "Install the auditd package to enable this feature."},
+    "summary_aureport":   {"id": "Ringkasan (aureport)", "en": "Summary (aureport)"},
+    "execve_title":       {"id": "Eksekusi (execve)",    "en": "Executions (execve)"},
+
+    # Riwayat Shell
+    "scanned_users":      {"id": "User yang di-scan:",              "en": "Scanned users:"},
+    "last_200_all_users": {"id": "200 baris terakhir (semua user)", "en": "last 200 lines (all users)"},
+    "no_zsh":             {"id": "Tidak ada file .zsh_history",     "en": "No .zsh_history file"},
+    "last_200_fish":      {"id": "200 baris terakhir (semua user, dari .local/share/fish)",
+                           "en": "last 200 lines (all users, from .local/share/fish)"},
+    "no_fish":            {"id": "Tidak ada file fish_history", "en": "No fish_history file"},
+
+    # Peringatan
+    "active_rules":  {"id": "Aturan aktif:", "en": "Active rules:"},
+    "cooldown_note": {"id": "Cooldown 5 menit/rule; tersimpan di SQLite.",
+                      "en": "5-min cooldown per rule; stored in SQLite."},
+    "mark_all_read": {"id": "Tandai semua dibaca", "en": "Mark all as read"},
+    "alert_log":     {"id": "Log Alert",           "en": "Alert Log"},
+    "unseen_suffix": {"id": "belum dibaca",        "en": "unread"},
+    "no_alerts":     {"id": "Belum ada alert.",    "en": "No alerts yet."},
+
+    # Aturan
+    "rule_status":     {"id": "Status Rule", "en": "Rule Status"},
+    "rule_status_sub": {"id": "jumlah trigger & terakhir kali per rule",
+                        "en": "trigger count & last seen per rule"},
+    "th_rule":         {"id": "Rule",     "en": "Rule"},
+    "th_trigger":      {"id": "Trigger",  "en": "Triggers"},
+    "th_severity":     {"id": "Severity", "en": "Severity"},
+    "th_last":         {"id": "Terakhir", "en": "Last"},
+    "action_log":      {"id": "Log Aksi Respons", "en": "Response Action Log"},
+    "action_log_sub":  {"id": "operasi kill / block IP / webhook (diaudit)",
+                        "en": "kill / block IP / webhook operations (audited)"},
+    "no_actions":      {"id": "Belum ada aksi.", "en": "No actions yet."},
+
+    # Peristiwa
+    "conn_history":       {"id": "Koneksi (riwayat SQLite)", "en": "Connections (SQLite history)"},
+    "filter_placeholder": {"id": "cari proc / ip / port…",   "en": "filter proc / ip / port…"},
+    "th_time":            {"id": "Waktu",  "en": "Time"},
+    "th_state":           {"id": "State",  "en": "State"},
+    "th_proc":            {"id": "Proses", "en": "Process"},
+    "th_pid":             {"id": "PID",    "en": "PID"},
+    "th_local":           {"id": "Lokal",  "en": "Local"},
+    "th_peer":            {"id": "Peer",   "en": "Peer"},
+    "th_action":          {"id": "Aksi",   "en": "Action"},
+    "events_warning":     {"id": "Aksi respons aktif membutuhkan izin sudo/iptables dan menyerang host secara langsung — gunakan dengan hati-hati.",
+                           "en": "Active response actions require sudo/iptables privileges and touch the host directly — use with care."},
+
+    # Pencarian
+    "search_placeholder": {"id": "Cari kata kunci di journalctl, auth.log, dan bash_history...",
+                           "en": "Search keywords in journalctl, auth.log, and bash_history..."},
+    "search_btn":         {"id": "Cari", "en": "Search"},
+    "time_range":         {"id": "Jangka waktu:", "en": "Time range:"},
+    "range_1h":           {"id": "1 jam",   "en": "1 hour"},
+    "range_24h":          {"id": "24 jam",  "en": "24 hours"},
+    "range_7d":           {"id": "7 hari",  "en": "7 days"},
+    "range_30d":          {"id": "30 hari", "en": "30 days"},
+    "range_all":          {"id": "Semua",   "en": "All"},
+    "search_hint":        {"id": "Masukkan kata kunci di atas untuk mencari catatan di seluruh sumber log.",
+                           "en": "Enter a keyword above to search across all log sources."},
+    "no_results":         {"id": "Tidak ada hasil.", "en": "No results."},
+    "searching":          {"id": "Mencari...",       "en": "Searching..."},
+    "journal_all_units":  {"id": "Journal (semua unit)", "en": "Journal (all units)"},
+    "shell_history_all":  {"id": "Shell history (bash/zsh/fish)", "en": "Shell history (bash/zsh/fish)"},
+    "lines_found":        {"id": "baris ditemukan untuk", "en": "lines found for"},
+    "error_occurred":     {"id": "Terjadi kesalahan:", "en": "An error occurred:"},
+    "kill_confirm_pre":   {"id": "Kill -9 proses ", "en": "Kill -9 process "},
+
+    # Pesan alert (di-generate scheduler; bahasa dari NW_LANG)
+    "alert_new_port":       {"id": "Port baru terbuka: {proto} :{port}",
+                             "en": "New port open: {proto} :{port}"},
+    "alert_ssh_brute":      {"id": "{n} percobaan login SSH gagal dalam {window}",
+                             "en": "{n} failed SSH login attempts within {window}"},
+    "alert_failed_services":{"id": "{n} service systemd gagal",
+                             "en": "{n} systemd service(s) failed"},
+    "alert_file_access":    {"id": "{n} akses baru ke {paths}",
+                             "en": "{n} new access to {paths}"},
+    "alert_execve":         {"id": "{n} eksekusi mencurigakan (tmp/devshm)",
+                             "en": "{n} suspicious executions (tmp/devshm)"},
+    "alert_portscan":       {"id": "Kemungkinan port scan dari {ip} ({n} port)",
+                             "en": "Possible port scan from {ip} ({n} ports)"},
+    "alert_sudo_burst":     {"id": "{n} pemakaian sudo dalam {window}",
+                             "en": "{n} sudo uses within {window}"},
+    "alert_conn_spike":     {"id": "Lonjakan koneksi dari {ip}: {n} dalam {mins} mnt (rata2 {avg}/hari)",
+                             "en": "Connection spike from {ip}: {n} in {mins} min (avg {avg}/day)"},
+    "detail_procs":         {"id": "proses: {procs}", "en": "processes: {procs}"},
+    "detail_from_ip":       {"id": "dari IP: {ip}",   "en": "from IP: {ip}"},
+    "detail_local_ports":   {"id": "port lokal: {ports}", "en": "local ports: {ports}"},
 }
 
 
@@ -48,3 +177,8 @@ def get(key, lang=DEFAULT):
     if not entry:
         return key
     return entry.get(lang) or entry.get(DEFAULT) or key
+
+
+def fmt(key, lang=DEFAULT, **kw):
+    """Terjemahan dengan placeholder: fmt('x', n=3) -> '... 3 ...'."""
+    return get(key, lang).format(**kw)

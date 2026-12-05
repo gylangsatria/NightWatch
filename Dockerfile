@@ -1,7 +1,7 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        procps iproute2 util-linux hostname systemd auditd iptables \
+        procps iproute2 util-linux hostname systemd auditd iptables lsof \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
