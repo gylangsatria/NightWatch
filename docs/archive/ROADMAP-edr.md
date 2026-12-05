@@ -1,5 +1,8 @@
 # Roadmap — NightWatch menuju EDR
 
+> **Arsip (2026-12-05).** Roadmap ini sudah selesai: MVP 1–9 (kecuali TUI opsional)
+> terimplementasi. Disimpan sebagai catatan historis; lihat README untuk status terkini.
+
 Dokumen kerja. Fokus: dari "log dashboard + 8 rule threshold + kill/block" menjadi
 host-based EDR (telemetri dalam, deteksi behavioral, response, investigasi).
 
