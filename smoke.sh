@@ -36,13 +36,13 @@ wait_ready || { echo "server tak siap; log:"; cat /tmp/nw_smoke.log; exit 1; }
 pass "server siap"
 
 echo "== Halaman UI =="
-for p in / /auth /syslog /network /processes /audit /history /packages /alerts /events /timeline /rules /search; do
+for p in / /auth /syslog /network /processes /audit /history /packages /alerts /events /timeline /rules /search /settings; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL$p")
     [ "$code" = 200 ] && pass "GET $p" || bad "GET $p (HTTP $code)"
 done
 
 echo "== API (harus JSON valid) =="
-for e in summary alerts events rules auth network processes search syslog history packages audit exec fim timeline; do
+for e in summary alerts events rules auth network processes search syslog history packages audit exec fim timeline settings; do
     body=$(curl -fsS --max-time 10 "$URL/api/$e") || { bad "GET /api/$e"; continue; }
     if python3 -c 'import sys, json; json.loads(sys.argv[1])' "$body" 2>/dev/null; then
         pass "GET /api/$e"

@@ -5,6 +5,7 @@ from flask import Flask, render_template, jsonify, request, Response
 import logcollector as lc
 import db
 import monitor
+import rules
 import translations
 
 AUTH_USER = os.environ.get("NW_AUTH_USER", "admin")
@@ -143,9 +144,9 @@ def api_action():
     Nonaktif kecuali NW_ALLOW_ACTIONS=1, dan wajib 'confirm':'yes' agar tidak
     terpicu tanpa sengaja.
     """
-    if not ALLOW_ACTIONS:
+    if db.setting("allow_actions", "1" if ALLOW_ACTIONS else "0") != "1":
         return jsonify({"ok": False,
-                        "error": "aksi aktif dinonaktifkan (set NW_ALLOW_ACTIONS=1)"}), 403
+                        "error": "aksi aktif dinonaktifkan (set NW_ALLOW_ACTIONS=1 atau di /settings)"}), 403
     payload = request.get_json(silent=True) or {}
     if payload.get("confirm") != "yes":
         return jsonify({"ok": False, "error": "butuh konfirmasi (confirm=yes)"}), 400
@@ -204,6 +205,87 @@ def api_fim():
 def api_timeline():
     kind = request.args.get("kind") or None
     return jsonify({"timeline": db.timeline(kind=kind)})
+
+
+# ========== Settings (editor config) ==========
+# key -> (nama env, nilai default/env)
+_SETTING_KEYS = {
+    "webhook_url":       ("NW_WEBHOOK_URL", db.WEBHOOK_URL),
+    "sched_seconds":     ("NW_SCHED_SECONDS", str(db.SCHED_SECONDS)),
+    "allow_actions":     ("NW_ALLOW_ACTIONS", "1" if ALLOW_ACTIONS else "0"),
+    "stream":            ("NW_STREAM", os.environ.get("NW_STREAM", "1")),
+    "auditd_watch_path": ("NW_AUDITD_WATCH_PATH", db.AUDITD_WATCH_PATH),
+    "fim_paths":         ("NW_FIM_PATHS", db.FIM_PATHS),
+    "fim_interval":      ("NW_FIM_INTERVAL", str(db.FIM_INTERVAL)),
+}
+
+
+def _config_writable():
+    """Tulis config via web hanya bila auth aktif DAN NW_ALLOW_CONFIG_EDIT=1.
+
+    Fail-closed: tanpa ini, siapa pun yang menjangkau UI bisa melumpuhkan deteksi.
+    """
+    return bool(AUTH_PASS) and os.environ.get("NW_ALLOW_CONFIG_EDIT", "0") == "1"
+
+
+def _as_lists(d):
+    """Set -> list terurut; list regex -> list pola (agar JSON-serializable)."""
+    return {k: (sorted(v) if isinstance(v, set)
+                else [x.pattern if hasattr(x, "pattern") else x for x in v])
+            for k, v in d.items()}
+
+
+def _settings_payload():
+    return {
+        "rules": rules.load_rules(),
+        "allowlist": _as_lists(rules.load_allowlist()),
+        "iocs": _as_lists(rules.load_iocs()),
+        "general": {k: db.setting(k, env) for k, (env, _d) in _SETTING_KEYS.items()},
+        "defaults": {k: _d for k, (_e, _d) in _SETTING_KEYS.items()},
+        "env": {k: e for k, (e, _d) in _SETTING_KEYS.items()},
+        "paths": {"rules": rules.DEFAULT_RULES, "allowlist": rules.DEFAULT_ALLOW,
+                  "iocs": rules.DEFAULT_IOC},
+        "writable": _config_writable(),
+    }
+
+
+@app.route("/settings")
+def page_settings():
+    return render_template("settings.html", cfg=_settings_payload())
+
+
+@app.route("/api/settings")
+def api_settings():
+    return jsonify(_settings_payload())
+
+
+@app.route("/api/settings/<section>", methods=["POST"])
+def api_settings_save(section):
+    if not _config_writable():
+        return jsonify({"ok": False, "error": "editor config dinonaktifkan; "
+                        "set NW_AUTH_PASS dan NW_ALLOW_CONFIG_EDIT=1"}), 403
+    payload = request.get_json(silent=True)
+    try:
+        if section == "rules":
+            rules.save_rules(payload)
+        elif section == "allowlist":
+            rules.save_allowlist(payload)
+        elif section == "iocs":
+            rules.save_iocs(payload)
+        elif section == "general":
+            if not isinstance(payload, dict):
+                raise ValueError("general harus berupa objek")
+            for k, v in payload.items():
+                if k in _SETTING_KEYS:
+                    db.set_setting(k, v)
+        else:
+            return jsonify({"ok": False, "error": "section tidak dikenal"}), 404
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"gagal tulis: {e}"}), 500
+    return jsonify({"ok": True, "section": section})
+
 
 def _serve():
     host = os.environ.get("HOST", "127.0.0.1")

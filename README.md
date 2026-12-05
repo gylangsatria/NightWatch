@@ -66,6 +66,7 @@ Tailwind CSS disajikan **lokal** dari `static/tailwind.js` (offline; fallback ke
 | `NW_AUDITD_WATCH_PATH` | `/etc,/var/spool/cron/crontabs` | path dipantau auditd (pisah koma); kosong = nonaktif |
 | `NW_AUTH_USER` / `NW_AUTH_PASS` | `admin` / — | Basic auth dashboard; `NW_AUTH_PASS` kosong = auth nonaktif |
 | `NW_ALLOW_ACTIONS` | `0` | `1` = aktifkan kill/block (respons aktif); default nonaktif |
+| `NW_ALLOW_CONFIG_EDIT` | `0` | `1` = izinkan mengubah config dari GUI `/settings` (wajib `NW_AUTH_PASS` aktif) |
 | `NW_LANG` | `id` | bahasa default UI + bahasa pesan alert (`id`/`en`) |
 
 ---
@@ -253,6 +254,15 @@ Daftar IoC lokal (`iocs.json`, lihat `iocs.example.json`; override via `NW_IOC_F
 ```
 
 `domains`/`ips` exact-match (domain case-insensitive), `regex` diuji ke host. Dimuat ulang otomatis saat berubah. Redam false-positive lewat `allowlist.json` (`procs` untuk `suspicious_command`, `rules` untuk mematikan rule tertentu). **Tanpa `iocs.json`**, `ioc_connection` nonaktif dan `suspicious_url` hanya memakai heuristik (IP mentah/TLD/DGA).
+
+## Pengaturan (GUI)
+
+Halaman `/settings` mengedit config langsung dari browser:
+
+- **Umum** — webhook URL, interval scheduler, aktifkan aksi, stream event-driven, path watch auditd, path + interval FIM. Disimpan sebagai override di tabel `meta` (dibaca ulang saat runtime, tanpa restart); kosongkan untuk kembali ke nilai env.
+- **Aturan / Allowlist / Threat-intel** — editor JSON untuk `rules.json`, `allowlist.json`, `iocs.json` (validasi server: JSON + regex harus kompilasi; tulis atomik via file sementara).
+
+**Fail-closed**: mengubah dari GUI hanya aktif bila `NW_AUTH_PASS` diisi **dan** `NW_ALLOW_CONFIG_EDIT=1`. Tanpa itu halaman bersifat read-only dan `POST /api/settings/<section>` menolak (403) — mencegah siapa pun melumpuhkan deteksi lewat UI yang terbuka. Baca config (`GET /api/settings`) tetap diizinkan.
 
 ## Respons aktif
 

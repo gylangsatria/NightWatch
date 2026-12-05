@@ -67,10 +67,11 @@ def _persist_audit_rules(paths):
 
 # ========== Notifikasi webhook (Slack / Discord / Telegram) ==========
 def _send_webhook(text):
-    if not db.WEBHOOK_URL:
+    url = db.setting("webhook_url", db.WEBHOOK_URL)
+    if not url:
         return
     data = json.dumps({"text": text}).encode("utf-8")
-    req = urllib.request.Request(db.WEBHOOK_URL, data=data,
+    req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=5).read()
@@ -100,7 +101,7 @@ def check_file_access():
     """Delta file-access via auditd (data sensitif diubah/di-access)."""
     if not _audit_available():
         return
-    paths = [p.strip() for p in db.AUDITD_WATCH_PATH.split(",") if p.strip()]
+    paths = [p.strip() for p in db.setting("auditd_watch_path", db.AUDITD_WATCH_PATH).split(",") if p.strip()]
     if not paths:
         return
     # pasang rule auditd sekali (runtime), ingat di meta
@@ -167,10 +168,10 @@ def check_file_integrity():
     """Bandingkan hash file vs baseline pada interval FIM -> alert bila berubah."""
     global _last_fim
     now = time.monotonic()
-    if now - _last_fim < db.FIM_INTERVAL:
+    if now - _last_fim < db.setting_int("fim_interval", db.FIM_INTERVAL):
         return
     _last_fim = now
-    paths = [p.strip() for p in db.FIM_PATHS.split(",") if p.strip()]
+    paths = [p.strip() for p in db.setting("fim_paths", db.FIM_PATHS).split(",") if p.strip()]
     if not paths:
         return
     changes = db.fim_check(paths)
@@ -519,7 +520,7 @@ def _stream_execve(stop_evt):
 def start_stream():
     """Aktifkan ingest execve event-driven bila audit.log bisa dibaca."""
     global _stream_on
-    if _stream_on or os.environ.get("NW_STREAM", "1") == "0":
+    if _stream_on or db.setting("stream", os.environ.get("NW_STREAM", "1")) == "0":
         return False
     if not lc.have("tail") or not os.access(_AUDIT_LOG, os.R_OK):
         return False
@@ -557,7 +558,7 @@ def _loop():
             tick()
         except Exception:
             pass
-        time.sleep(max(5, db.SCHED_SECONDS))
+        time.sleep(max(5, db.setting_int("sched_seconds", db.SCHED_SECONDS)))
 
 
 def start():

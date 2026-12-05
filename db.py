@@ -161,6 +161,44 @@ def ensure():
         init()
 
 
+# ========== Setelan runtime (override env, tersimpan di tabel meta) ==========
+def setting(key, env_default=""):
+    """Nilai efektif: override di `meta` (key `set:<key>`) bila ada, else env_default."""
+    try:
+        rows = _execute("SELECT value FROM meta WHERE key=?", (f"set:{key}",))
+    except sqlite3.OperationalError:      # tabel belum dibuat
+        return env_default
+    return rows[0][0] if rows else env_default
+
+
+def set_setting(key, value):
+    """Simpan override setelan (string). value kosong = hapus override (kembali ke env)."""
+    ensure()
+    if value is None or str(value) == "":
+        _execute("DELETE FROM meta WHERE key=?", (f"set:{key}",))
+    else:
+        _execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                 (f"set:{key}", str(value)))
+
+
+def all_settings(keys):
+    """Dict override yang tersimpan untuk `keys` (hanya yang di-set)."""
+    out = {}
+    for k in keys:
+        rows = _execute("SELECT value FROM meta WHERE key=?", (f"set:{k}",))
+        if rows:
+            out[k] = rows[0][0]
+    return out
+
+
+def setting_int(key, default):
+    """`setting()` dengan konversi int (fallback ke default bila tidak valid)."""
+    try:
+        return int(setting(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def ingest_network(listening_lines, established_lines):
     """Simpan snapshot listening + koneksi dan pruning row > 7 hari."""
     ensure()

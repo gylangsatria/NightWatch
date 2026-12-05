@@ -128,6 +128,71 @@ def matches(rule, value):
         return False
 
 
+# ========== Penyimpanan (dipakai editor GUI) ==========
+def _compiles(rx):
+    try:
+        re.compile(rx)
+        return True
+    except re.error:
+        return False
+
+
+def _atomic_write(path, data):
+    """Tulis JSON via file sementara + rename agar tidak korup bila gagal di tengah."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def _strlist(value):
+    return [str(x) for x in (value or [])]
+
+
+def save_rules(items):
+    """Simpan daftar rule ke rules.json. ValueError bila ada yang tidak valid."""
+    if not isinstance(items, list):
+        raise ValueError("rules harus berupa array")
+    for r in items:
+        if not isinstance(r, dict) or r.get("source") not in ("exec", "journal", "network") \
+                or not r.get("match") or not _compiles(r["match"]):
+            raise ValueError(f"rule tidak valid (butuh source exec/journal/network + match regex): {r!r}")
+    global _rules_cache
+    _atomic_write(DEFAULT_RULES, items)
+    _rules_cache = (None, [])
+    return DEFAULT_RULES
+
+
+def save_allowlist(obj):
+    """Simpan allowlist ke allowlist.json (ips/procs/rules/paths)."""
+    if not isinstance(obj, dict):
+        raise ValueError("allowlist harus berupa objek")
+    out = {k: _strlist(obj.get(k)) for k in ("ips", "procs", "rules")}
+    out["paths"] = _strlist(obj.get("paths"))
+    for rx in out["paths"]:
+        if not _compiles(rx):
+            raise ValueError(f"regex path tidak valid: {rx}")
+    global _allow_cache
+    _atomic_write(DEFAULT_ALLOW, out)
+    _allow_cache = (None, None)
+    return DEFAULT_ALLOW
+
+
+def save_iocs(obj):
+    """Simpan threat-intel ke iocs.json (domains/ips/regex)."""
+    if not isinstance(obj, dict):
+        raise ValueError("iocs harus berupa objek")
+    out = {k: _strlist(obj.get(k)) for k in ("domains", "ips", "regex")}
+    for rx in out["regex"]:
+        if not _compiles(rx):
+            raise ValueError(f"regex IoC tidak valid: {rx}")
+    global _ioc_cache
+    _atomic_write(DEFAULT_IOC, out)
+    _ioc_cache = (None, None)
+    return DEFAULT_IOC
+
+
 if __name__ == "__main__":
     import tempfile
     d = tempfile.mkdtemp()
@@ -149,4 +214,18 @@ if __name__ == "__main__":
     io = load_iocs(ip_)
     assert "evil.tk" in io["domains"] and "203.0.113.9" in io["ips"]
     assert io["regex"][0].search("x.top")
-    print("[ok] rules.py load/match/allowlist/iocs valid")
+    # roundtrip simpan (arahkan ke temp agar tak menyentuh berkas proyek)
+    DEFAULT_RULES, DEFAULT_ALLOW, DEFAULT_IOC = (os.path.join(d, n)
+                                                 for n in ("r2.json", "a2.json", "i2.json"))
+    save_rules([{"name": "x", "source": "exec", "match": r"(?i)nc -e"}])
+    assert load_rules()[0]["name"] == "x"
+    save_allowlist({"ips": ["1.1.1.1"], "paths": ["^/etc/"]})
+    assert "1.1.1.1" in load_allowlist()["ips"]
+    save_iocs({"domains": ["a.tk"], "regex": [r"\.top$"]})
+    assert "a.tk" in load_iocs()["domains"]
+    try:
+        save_rules([{"source": "exec", "match": "("}])   # regex rusak
+        raise AssertionError("rule rusak harus ditolak")
+    except ValueError:
+        pass
+    print("[ok] rules.py load/match/allowlist/iocs/save valid")

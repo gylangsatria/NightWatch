@@ -28,6 +28,7 @@ STRINGS = {
     "timeline":   {"id": "Linimasa",         "en": "Timeline"},
     "rules":      {"id": "Aturan",           "en": "Rules"},
     "alerts":     {"id": "Peringatan",       "en": "Alerts"},
+    "settings":   {"id": "Pengaturan",       "en": "Settings"},
 
     # Heading halaman
     "auth_log":        {"id": "Log Autentikasi",        "en": "Authentication Log"},
@@ -39,6 +40,7 @@ STRINGS = {
     "events_heading":  {"id": "Peristiwa Jaringan",     "en": "Network Events"},
     "timeline_heading":{"id": "Linimasa Peristiwa",     "en": "Event Timeline"},
     "rules_heading":   {"id": "Aturan & Respons",       "en": "Rules & Response"},
+    "settings_heading":{"id": "Pengaturan",              "en": "Settings"},
     "alerts_heading":  {"id": "Peringatan Keamanan",    "en": "Security Alerts"},
 
     # Elemen layout
@@ -173,6 +175,26 @@ STRINGS = {
     "lines_found":        {"id": "baris ditemukan untuk", "en": "lines found for"},
     "error_occurred":     {"id": "Terjadi kesalahan:", "en": "An error occurred:"},
     "kill_confirm_pre":   {"id": "Kill -9 proses ", "en": "Kill -9 process "},
+
+    # Pengaturan
+    "set_tab_general":   {"id": "Umum",           "en": "General"},
+    "set_tab_rules":     {"id": "Aturan",         "en": "Rules"},
+    "set_tab_allow":     {"id": "Allowlist",      "en": "Allowlist"},
+    "set_tab_iocs":      {"id": "Threat-intel",   "en": "Threat-intel"},
+    "set_save":          {"id": "Simpan",         "en": "Save"},
+    "set_saved":         {"id": "Tersimpan",      "en": "Saved"},
+    "set_readonly":      {"id": "Editor nonaktif (read-only)", "en": "Editor disabled (read-only)"},
+    "set_readonly_hint": {"id": "Untuk mengubah dari GUI: set NW_AUTH_PASS dan NW_ALLOW_CONFIG_EDIT=1, lalu restart.",
+                          "en": "To edit from the GUI: set NW_AUTH_PASS and NW_ALLOW_CONFIG_EDIT=1, then restart."},
+    "set_file":          {"id": "Berkas",         "en": "File"},
+    "set_general_hint":  {"id": "Kosongkan untuk memakai nilai default/env.", "en": "Leave empty to use the default/env value."},
+    "set_webhook":       {"id": "Webhook URL",    "en": "Webhook URL"},
+    "set_sched":         {"id": "Interval scheduler (detik)", "en": "Scheduler interval (sec)"},
+    "set_allow_actions": {"id": "Aktifkan aksi (kill/block)", "en": "Enable actions (kill/block)"},
+    "set_stream":        {"id": "Ingest event-driven (stream)", "en": "Event-driven ingest (stream)"},
+    "set_auditd_paths":  {"id": "Path watch auditd (pisah koma)", "en": "auditd watch paths (comma)"},
+    "set_fim_paths":     {"id": "Path FIM (pisah koma)", "en": "FIM paths (comma)"},
+    "set_fim_interval":  {"id": "Interval FIM (detik)", "en": "FIM interval (sec)"},
 
     # Pesan alert (di-generate scheduler; bahasa dari NW_LANG)
     "alert_new_port":       {"id": "Port baru terbuka: {proto} :{port}",

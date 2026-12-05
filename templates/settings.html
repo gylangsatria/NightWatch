@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}{{ t('settings_heading') }} · NightWatch{% endblock %}
+{% block heading %}{{ t('settings_heading') }}{% endblock %}
+
+{% block content %}
+{% set dis = '' if cfg.writable else 'disabled' %}
+<div class="max-w-4xl">
+
+  {% if not cfg.writable %}
+  <div class="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-300 text-sm px-4 py-3">
+    <strong>{{ t('set_readonly') }}</strong> — {{ t('set_readonly_hint') }}
+  </div>
+  {% endif %}
+
+  <div class="flex flex-wrap gap-2 mb-4 text-sm">
+    {% for key, label in [('general','set_tab_general'),('rules','set_tab_rules'),
+                          ('allowlist','set_tab_allow'),('iocs','set_tab_iocs')] %}
+      <button data-tab="{{ key }}"
+              class="tab-btn px-3 py-1.5 rounded-md border border-slate-800 text-slate-300 hover:bg-slate-800/60">{{ t(label) }}</button>
+    {% endfor %}
+  </div>
+
+  <div id="status" class="hidden mb-4 text-sm px-4 py-2 rounded-md"></div>
+
+  <!-- Umum -->
+  <section data-panel="general" class="panel bg-slate-900 border border-slate-800 rounded-lg p-5">
+    <p class="text-xs text-slate-500 mb-4">{{ t('set_general_hint') }}</p>
+    <div class="grid gap-4 sm:grid-cols-2">
+      {% for key, label, ph in [
+          ('webhook_url', 'set_webhook', cfg.defaults.webhook_url or 'https://hooks.slack.com/services/...'),
+          ('sched_seconds', 'set_sched', cfg.defaults.sched_seconds),
+          ('fim_interval', 'set_fim_interval', cfg.defaults.fim_interval),
+          ('auditd_watch_path', 'set_auditd_paths', cfg.defaults.auditd_watch_path),
+          ('fim_paths', 'set_fim_paths', cfg.defaults.fim_paths)
+      ] %}
+      <label class="block">
+        <span class="text-xs text-slate-400">{{ t(label) }}</span>
+        <input name="{{ key }}" value="{{ cfg.general.get(key, '') }}" placeholder="{{ ph }}" {{ dis }}
+               class="mt-1 w-full bg-slate-950 border border-slate-800 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500">
+      </label>
+      {% endfor %}
+      {% for key, label in [('allow_actions','set_allow_actions'),('stream','set_stream')] %}
+      <label class="block">
+        <span class="text-xs text-slate-400">{{ t(label) }}</span>
+        <select name="{{ key }}" {{ dis }}
+                class="mt-1 w-full bg-slate-950 border border-slate-800 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500">
+          <option value="" {% if not cfg.general.get(key) %}selected{% endif %}>default ({{ cfg.defaults[key] }})</option>
+          <option value="1" {% if cfg.general.get(key) == '1' %}selected{% endif %}>on</option>
+          <option value="0" {% if cfg.general.get(key) == '0' %}selected{% endif %}>off</option>
+        </select>
+      </label>
+      {% endfor %}
+    </div>
+    <button id="save-general" {{ dis }}
+            class="mt-5 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium px-4 py-2 rounded-md">{{ t('set_save') }}</button>
+  </section>
+
+  {% for key, label, path in [('rules','set_tab_rules', cfg.paths.rules),
+                              ('allowlist','set_tab_allow', cfg.paths.allowlist),
+                              ('iocs','set_tab_iocs', cfg.paths.iocs)] %}
+  <section data-panel="{{ key }}" class="panel hidden bg-slate-900 border border-slate-800 rounded-lg p-5">
+    <p class="text-xs text-slate-500 mb-2">{{ t('set_file') }}: <code class="text-slate-400">{{ path }}</code></p>
+    <textarea id="ta-{{ key }}" rows="16" spellcheck="false" {{ dis }}
+              class="w-full font-mono text-xs bg-slate-950 border border-slate-800 rounded-md p-3 text-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
+    <button data-save="{{ key }}" {{ dis }}
+            class="save-json mt-3 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium px-4 py-2 rounded-md">{{ t('set_save') }}</button>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CFG = {{ cfg | tojson }};
+const SAVED = {{ t('set_saved') | tojson }};
+
+function flash(msg, ok){
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = 'mb-4 text-sm px-4 py-2 rounded-md ' +
+    (ok ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
+        : 'bg-rose-500/10 text-rose-300 border border-rose-500/30');
+  el.classList.remove('hidden');
+}
+
+async function save(section, body){
+  try {
+    const r = await fetch('/api/settings/' + section, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) flash(SAVED + ': ' + section, true);
+    else flash(d.error || ('HTTP ' + r.status), false);
+  } catch(e){ flash(String(e), false); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('ta-rules').value = JSON.stringify(CFG.rules, null, 2);
+  document.getElementById('ta-allowlist').value = JSON.stringify(CFG.allowlist, null, 2);
+  document.getElementById('ta-iocs').value = JSON.stringify(CFG.iocs, null, 2);
+
+  const btns = document.querySelectorAll('.tab-btn');
+  const panels = document.querySelectorAll('.panel');
+  function show(k){
+    panels.forEach(p => p.classList.toggle('hidden', p.dataset.panel !== k));
+    btns.forEach(b => b.classList.toggle('bg-slate-800', b.dataset.tab === k));
+  }
+  btns.forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
+  show('general');
+
+  const sg = document.getElementById('save-general');
+  if (sg) sg.addEventListener('click', () => {
+    const body = {};
+    document.querySelectorAll('[data-panel="general"] [name]').forEach(el => { body[el.name] = el.value; });
+    save('general', body);
+  });
+
+  document.querySelectorAll('.save-json').forEach(btn => btn.addEventListener('click', () => {
+    const key = btn.dataset.save;
+    let data;
+    try { data = JSON.parse(document.getElementById('ta-' + key).value); }
+    catch(e){ flash('JSON: ' + e.message, false); return; }
+    save(key, data);
+  }));
+});
+</script>
+{% endblock %}
