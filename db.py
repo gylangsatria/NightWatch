@@ -42,9 +42,11 @@ PORTSCAN_WINDOW_M  = _envint("NW_PORTSCAN_WINDOW_M", 10)  # menit untuk hitung p
 BASELINE_FACTOR    = _envint("NW_BASELINE_FACTOR", 4)     # lonjakan vs rata2 harian (kali)
 BASELINE_MINS      = _envint("NW_BASELINE_MINS", 60)      # jendela lonjakan (menit)
 EVENT_RETENTION_DAYS = _envint("NW_EVENT_RETENTION_DAYS", 7)
+EXEC_RETENTION_DAYS  = _envint("NW_EXEC_RETENTION_DAYS", 7)
 ALERT_RETENTION_DAYS = _envint("NW_ALERT_RETENTION_DAYS", 90)
 WEBHOOK_URL        = os.environ.get("NW_WEBHOOK_URL", "")  # Slack/Discord/Telegram/BOT webhook
-AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH", "/etc")
+AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH",
+                                    "/etc,/var/spool/cron/crontabs")
 SNAP_MIN_SECONDS   = _envint("NW_SNAPSHOT_MIN", 20)        # jeda minimum antar snapshot berat
 
 # ========== Regex helpers ==========
@@ -107,8 +109,14 @@ def init():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL, actor TEXT, action TEXT, target TEXT,
         result TEXT);
+      CREATE TABLE IF NOT EXISTS exec_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, pid INTEGER, ppid INTEGER, uid INTEGER,
+        comm TEXT, exe TEXT, argv TEXT);
       CREATE INDEX IF NOT EXISTS ix_ne_ts ON network_events(ts);
       CREATE INDEX IF NOT EXISTS ix_lp_ts ON listening_ports(ts);
+      CREATE INDEX IF NOT EXISTS ix_exec_ts ON exec_events(ts);
+      CREATE INDEX IF NOT EXISTS ix_exec_pid ON exec_events(pid);
       CREATE INDEX IF NOT EXISTS ix_alerts_ts ON alerts(ts);
       CREATE INDEX IF NOT EXISTS ix_alerts_rule_seen ON alerts(rule, seen);
     """)
@@ -299,6 +307,69 @@ def recent_ports(limit=100):
     ]
 
 
+def ingest_exec_events(events):
+    """Simpan execve baru (dedupe via seq audit). Kembalikan yang benar-benar baru."""
+    if not events:
+        return []
+    ensure()
+    row = _execute("SELECT value FROM meta WHERE key='last_exec_seq'")
+    last = int(row[0][0]) if row else None
+    max_seq = max(e["seq"] for e in events)
+    if last is not None and max_seq < last:   # auditd restart / seq wrap
+        last = None
+    fresh = [e for e in events if last is None or e["seq"] > last]
+    if fresh:
+        con = sqlite3.connect(DB_PATH)
+        try:
+            con.executemany(
+                "INSERT INTO exec_events(ts,pid,ppid,uid,comm,exe,argv) "
+                "VALUES(?,?,?,?,?,?,?)",
+                [(e["ts"], e.get("pid"), e.get("ppid"), e.get("uid"),
+                  e.get("comm"), e.get("exe"), e.get("argv")) for e in fresh],
+            )
+            con.execute(
+                "DELETE FROM exec_events WHERE ts < datetime('now','localtime',?)",
+                (f"-{EXEC_RETENTION_DAYS} days",),
+            )
+            con.commit()
+        finally:
+            con.close()
+    _execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_exec_seq',?)",
+             (str(max_seq),))
+    return fresh
+
+
+def list_exec_events(limit=200):
+    rows = _execute(
+        "SELECT ts,pid,ppid,uid,comm,exe,argv FROM exec_events "
+        "ORDER BY id DESC LIMIT ?",
+        (limit,),
+    )
+    return [
+        {"ts": r[0], "pid": r[1], "ppid": r[2], "uid": r[3],
+         "comm": r[4], "exe": r[5], "argv": r[6]}
+        for r in rows
+    ]
+
+
+def exec_lineage(pid, depth=8):
+    """Rantai induk (parent chain) sebuah pid dari exec_events — process tree."""
+    chain, seen = [], set()
+    cur = pid
+    while cur and cur not in seen and len(chain) < depth:
+        seen.add(cur)
+        rows = _execute(
+            "SELECT pid,ppid,comm,exe,argv FROM exec_events WHERE pid=? "
+            "ORDER BY id DESC LIMIT 1", (cur,),
+        )
+        if not rows:
+            break
+        p, pp, comm, exe, argv = rows[0]
+        chain.append({"pid": p, "ppid": pp, "comm": comm, "exe": exe, "argv": argv})
+        cur = pp
+    return chain
+
+
 def log_action(actor, action, target, result):
     _execute(
         "INSERT INTO actions(ts,actor,action,target,result) VALUES(?,?,?,?,?)",
@@ -357,4 +428,20 @@ if __name__ == "__main__":
     assert _port("0.0.0.0:*") == "*"
     assert parsed[0]["proc"] == "sshd" and parsed[0]["pid"] == 955
     print(f"[ok] db.py parse valid ({len(parsed)} baris, assert lulus)")
+
+    # exec_events: ingest + dedupe seq + lineage (pakai DB sementara)
+    import tempfile
+    globals()["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "t.db")
+    init()
+    ev = [
+        {"seq": 10, "ts": _now(), "pid": 100, "ppid": 1,
+         "uid": 0, "comm": "bash", "exe": "/bin/bash", "argv": "bash"},
+        {"seq": 11, "ts": _now(), "pid": 101, "ppid": 100,
+         "uid": 0, "comm": "curl", "exe": "/usr/bin/curl", "argv": "curl x"},
+    ]
+    assert len(ingest_exec_events(ev)) == 2
+    assert len(ingest_exec_events(ev)) == 0            # seq sama -> dedupe
+    assert len(list_exec_events()) == 2
+    assert [c["pid"] for c in exec_lineage(101)] == [101, 100]
+    print("[ok] db.py exec_events ingest/dedupe/lineage valid")
 

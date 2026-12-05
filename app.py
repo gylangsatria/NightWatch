@@ -60,7 +60,7 @@ def page_processes():
 
 @app.route("/audit")
 def page_audit():
-    return render_template("audit.html", data=lc.audit())
+    return render_template("audit.html", data=lc.audit(), execs=db.list_exec_events())
 
 @app.route("/history")
 def page_history():
@@ -181,6 +181,14 @@ def api_packages():
 @app.route("/api/audit")
 def api_audit():
     return jsonify(lc.audit())
+
+@app.route("/api/exec")
+def api_exec():
+    """Exec events (process tree). ?pid= -> rantai induk; tanpa argumen -> daftar."""
+    pid = request.args.get("pid", type=int)
+    if pid:
+        return jsonify({"lineage": db.exec_lineage(pid)})
+    return jsonify({"exec": db.list_exec_events()})
 
 if __name__ == "__main__":
     app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)), debug=False)

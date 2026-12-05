@@ -43,6 +43,27 @@ def _audit_available():
     return lc.have("ausearch") and os.path.isdir("/var/log/audit")
 
 
+_RULES_FILE = "/etc/audit/rules.d/nightwatch.rules"
+
+
+def _persist_audit_rules(paths):
+    """Tulis rule watch ke rules.d agar bertahan lintas reboot (butuh root)."""
+    if os.geteuid() != 0 or not paths:
+        return
+    if not os.path.isdir(os.path.dirname(_RULES_FILE)):
+        return
+    try:
+        with open(_RULES_FILE, "w") as f:
+            f.write("# dikelola NightWatch — jangan edit manual\n")
+            for p in paths:
+                f.write(f"-w {p} -p wa -k nw_watch\n")
+    except OSError as e:
+        db.log_action("scheduler", "audit_rules", _RULES_FILE, f"gagal tulis: {e}")
+        return
+    if lc.have("augenrules"):
+        lc.run(["augenrules", "--load"])
+
+
 # ========== Notifikasi webhook (Slack / Discord / Telegram) ==========
 def _send_webhook(text):
     if not db.WEBHOOK_URL:
@@ -97,6 +118,12 @@ def check_file_access():
             done.add(p)
     db._execute("INSERT OR REPLACE INTO meta(key,value) VALUES('audit_watchers',?)",
                 (json.dumps(sorted(done)),))
+    cur_paths = ",".join(sorted(done))
+    prow = db._execute("SELECT value FROM meta WHERE key='audit_rules_paths'")
+    if cur_paths and (not prow or prow[0][0] != cur_paths):
+        _persist_audit_rules(sorted(done))
+        db._execute("INSERT OR REPLACE INTO meta(key,value) VALUES('audit_rules_paths',?)",
+                    (cur_paths,))
     if not done:
         return
     lines = lc.run(["ausearch", "-k", "nw_watch", "-ts", "today"], use_sudo=True)
@@ -115,26 +142,19 @@ def check_file_access():
                  "exe: " + ", ".join(exes or ["?"]))
 
 
-def check_execve_suspicious():
+def check_execve_suspicious(events=None):
     """Eksekusi binary dari direktori serba-bisa (/tmp, /dev/shm, /var/tmp)."""
-    if not _audit_available():
-        return
-    lines = lc.run(["ausearch", "-m", "execve", "-ts", "today"], use_sudo=True)
-    susp = [m.group(1) for m in (_EXE.search(l) for l in lines) if m and
-            re.match(r"^/(?:tmp|dev/shm|var/tmp|run)/", m.group(1))]
+    if events is None:
+        if not _audit_available():
+            return
+        events = lc.exec_events("recent")
+    susp = [e for e in events
+            if e.get("exe") and re.match(r"^/(?:tmp|dev/shm|var/tmp|run)/", e["exe"])]
     if not susp:
         return
-    count = len(susp)
-    base = db._execute("SELECT value FROM meta WHERE key='execve_susp_count'")
-    prev = int(base[0][0]) if base else None
-    db._execute("INSERT OR REPLACE INTO meta(key,value) VALUES('execve_susp_count',?)",
-                (str(count),))
-    if prev is None or count <= prev:
-        return
-    shown = sorted(set(susp))[:5]
+    detail = "; ".join(f"{e['exe']} {e['argv']}".strip() for e in susp[:5])
     db.add_alert("high", "execve_suspicious",
-                 translations.fmt("alert_execve", n=count - prev),
-                 "binary: " + ", ".join(shown))
+                 translations.fmt("alert_execve", n=len(susp)), detail)
 
 
 def check_portscan():
@@ -292,7 +312,9 @@ _sched_on = False
 def tick():
     db.snapshot()           # rule ringan (network, ssh, failed_services)
     check_file_access()
-    check_execve_suspicious()
+    if _audit_available():
+        fresh = db.ingest_exec_events(lc.exec_events("recent"))
+        check_execve_suspicious(fresh)
     check_portscan()
     check_sudo_burst()
     check_conn_spike()

@@ -84,6 +84,12 @@ STRINGS = {
                            "en": "Install the auditd package to enable this feature."},
     "summary_aureport":   {"id": "Ringkasan (aureport)", "en": "Summary (aureport)"},
     "execve_title":       {"id": "Eksekusi (execve)",    "en": "Executions (execve)"},
+    "exec_tree_title":    {"id": "Eksekusi (process tree)", "en": "Executions (process tree)"},
+    "exec_tree_sub":      {"id": "dari auditd — proses induk & argumen",
+                           "en": "from auditd — parent & arguments"},
+    "th_ppid":            {"id": "PPID",     "en": "PPID"},
+    "th_argv":            {"id": "Argumen",  "en": "Arguments"},
+    "no_exec":            {"id": "Belum ada data eksekusi.", "en": "No execution data yet."},
 
     # Riwayat Shell
     "scanned_users":      {"id": "User yang di-scan:",              "en": "Scanned users:"},

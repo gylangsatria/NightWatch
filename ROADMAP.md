@@ -90,6 +90,8 @@ Prinsip: **web tetap klien utama** (remote, lintas OS); CLI/TUI adalah klien tam
 
 ## MVP (urutan implementasi)
 
+Status: **1–2 selesai** (process tree + argv; persist auditd rules). 3–9 belum.
+
 1. Process tree + argv (`exec_events` + parser ausearch) → membuka hampir semua deteksi Tier 2.
 2. Persist auditd rules + perluas watch (`/var/spool/cron`, `/etc/cron*`, `authorized_keys`).
 3. FIM (baseline hash + alert perubahan).

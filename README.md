@@ -15,7 +15,7 @@ Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondis
 | Syslog | error journal + kernel dmesg | `journalctl -p err`, `dmesg -T` |
 | Network | port listening, koneksi established, file terbuka | `ss`, `lsof` |
 | Processes | top CPU, top memori, proses user | `ps aux` |
-| Audit | ringkasan aureport, execve, login | `aureport`, `ausearch` (butuh auditd di host) |
+| Audit | ringkasan aureport, execve, login, **process tree** (execve terstruktur: pid/ppid/argv) | `aureport`, `ausearch` (butuh auditd di host) |
 | Shell History | `bash`, `zsh`, dan `fish` untuk semua user | `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish/fish_history` |
 | Packages | aktivitas dpkg & apt | `/var/log/dpkg.log`, `/var/log/apt/history.log` |
 | Events | riwayat koneksi & port dari SQLite (bisa difilter) | `db.py` (`ss` snapshot setiap polling) |
@@ -160,11 +160,13 @@ Yang dibagikan/tambahan pada container:
 | `failed_services` | `systemctl list-units --failed` | ada service gagal |
 | `portscan` | `ss` established per IP | 1 IP terhubung ke > 5 port lokal |
 | `file_access` | auditd `-w PATH -p wa` | akses/modifikasi path sensitif (delta sejak baseline) |
-| `execve_suspicious` | `ausearch -m execve` | binary dieksekusi dari `/tmp`, `/dev/shm`, `/var/tmp` |
+| `execve_suspicious` | `ausearch -m execve` (argv dari `exec_events`) | binary dieksekusi dari `/tmp`, `/dev/shm`, `/var/tmp` |
 | `sudo_burst` | `journalctl -g "sudo:"` | ≥ 15 pemakaian sudo dalam window |
 | `conn_spike` | agregasi `network_events` per IP | lonjakan koneksi > 4× rata-rata harian |
 
 Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca). Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu. Bila `NW_WEBHOOK_URL` diisi, setiap alert baru di-POST sebagai JSON `{"text": ...}` ke URL tersebut (Slack/Discord/Telegram/inbound webhook).
+
+Execve terstruktur (`pid`/`ppid`/`comm`/`exe`/`argv`) disimpan ke tabel `exec_events` (retensi `NW_EXEC_RETENTION_DAYS`, default 7 hari), ditampilkan sebagai **process tree** di halaman `/audit`, dan rantai induk tersedia via `/api/exec?pid=<pid>`. Rule watch auditd juga ditulis ke `/etc/audit/rules.d/nightwatch.rules` agar bertahan lintas reboot (butuh root; path default `/etc,/var/spool/cron/crontabs`).
 
 ## Respons aktif
 
