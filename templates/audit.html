@@ -31,7 +31,75 @@
       </div>
       <pre class="overflow-x-auto p-4 text-xs leading-6 text-slate-400">{{ '\n'.join(sv.get('logins') or []) }}</pre>
     </div>
+    <div class="rounded-xl bg-slate-900 border border-slate-800 xl:col-span-2">
+      <div class="px-4 py-3 border-b border-slate-800">
+        <h3 class="font-semibold text-rose-400">{{ t('exec_tree_title') }}</h3>
+        <p class="text-xs text-slate-500">{{ t('exec_tree_sub') }}</p>
+      </div>
+      {% if execs %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead class="text-slate-500 border-b border-slate-800">
+            <tr>
+              <th class="text-left px-4 py-2 font-medium">{{ t('th_time') }}</th>
+              <th class="text-left px-4 py-2 font-medium">{{ t('th_pid') }}</th>
+              <th class="text-left px-4 py-2 font-medium">{{ t('th_ppid') }}</th>
+              <th class="text-left px-4 py-2 font-medium">{{ t('th_proc') }}</th>
+              <th class="text-left px-4 py-2 font-medium">{{ t('th_argv') }}</th>
+            </tr>
+          </thead>
+          <tbody class="text-slate-400 divide-y divide-slate-800/60">
+            {% for e in execs %}
+            <tr>
+              <td class="px-4 py-2 whitespace-nowrap">{{ e.ts }}</td>
+              <td class="px-4 py-2 tabular-nums">{{ e.pid }}</td>
+              <td class="px-4 py-2 tabular-nums text-slate-500">{{ e.ppid }}</td>
+              <td class="px-4 py-2 text-slate-200">{{ e.comm }}</td>
+              <td class="px-4 py-2 font-mono truncate max-w-md" title="{{ e.exe }} {{ e.argv }}">{{ e.exe }} {{ e.argv }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="px-4 py-4 text-xs text-slate-500">{{ t('no_exec') }}</p>
+      {% endif %}
+    </div>
   </div>
 {% endif %}
+<div class="mt-6 rounded-xl bg-slate-900 border border-slate-800">
+  <div class="px-4 py-3 border-b border-slate-800 flex items-center gap-3">
+    <h3 class="font-semibold text-amber-400">{{ t('fim_title') }}</h3>
+    <span class="text-xs text-slate-500">
+      {{ (fim or {}).get('tracked', 0) }} {{ t('fim_tracked') }}
+      {% if fim and fim.get('last') %}· {{ t('fim_last') }}: {{ fim.get('last') }}{% endif %}
+    </span>
+  </div>
+  {% set fchanges = (fim or {}).get('changes') or [] %}
+  {% if fchanges %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs">
+      <thead class="text-slate-500 border-b border-slate-800">
+        <tr>
+          <th class="text-left px-4 py-2 font-medium">{{ t('th_time') }}</th>
+          <th class="text-left px-4 py-2 font-medium">{{ t('th_change') }}</th>
+          <th class="text-left px-4 py-2 font-medium">{{ t('th_path') }}</th>
+        </tr>
+      </thead>
+      <tbody class="text-slate-400 divide-y divide-slate-800/60">
+        {% for c in fchanges %}
+        <tr>
+          <td class="px-4 py-2 whitespace-nowrap">{{ c.ts }}</td>
+          <td class="px-4 py-2 text-rose-400">{{ c.change }}</td>
+          <td class="px-4 py-2 font-mono truncate max-w-md">{{ c.path }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="px-4 py-4 text-xs text-slate-500">{{ t('fim_no_changes') }}</p>
+  {% endif %}
+</div>
 {% endblock %}
 

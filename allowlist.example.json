@@ -1,0 +1,6 @@
+{
+  "ips": ["10.0.0.5", "192.168.1.10"],
+  "procs": ["backup-agent", "nightwatch"],
+  "rules": ["conn_spike"],
+  "paths": ["^/etc/ssl/", "^/etc/letsencrypt/"]
+}

@@ -1,0 +1,29 @@
+[
+  {
+    "name": "netcat_reverse_shell",
+    "severity": "high",
+    "source": "exec",
+    "match": "(?i)\\b(nc|ncat|socat)\\b.*\\s(-e|--exec|EXEC:)",
+    "threshold": 1,
+    "window": 15,
+    "message": "netcat/socat dengan -e (kemungkinan reverse shell)"
+  },
+  {
+    "name": "download_pipe_shell",
+    "severity": "high",
+    "source": "exec",
+    "match": "(?i)(curl|wget)\\b.*\\|\\s*(ba)?sh",
+    "threshold": 1,
+    "window": 15,
+    "message": "unduh lalu pipe ke shell (curl|bash)"
+  },
+  {
+    "name": "shadow_read",
+    "severity": "high",
+    "source": "journal",
+    "match": "(?i)(/etc/shadow|/etc/gshadow)",
+    "threshold": 1,
+    "window": 30,
+    "message": "akses /etc/shadow terdeteksi di log"
+  }
+]

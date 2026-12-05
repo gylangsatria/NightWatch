@@ -16,6 +16,7 @@ import urllib.request
 from datetime import datetime
 
 import logcollector as lc
+import rules
 import translations
 
 DB_PATH = os.environ.get(
@@ -42,10 +43,17 @@ PORTSCAN_WINDOW_M  = _envint("NW_PORTSCAN_WINDOW_M", 10)  # menit untuk hitung p
 BASELINE_FACTOR    = _envint("NW_BASELINE_FACTOR", 4)     # lonjakan vs rata2 harian (kali)
 BASELINE_MINS      = _envint("NW_BASELINE_MINS", 60)      # jendela lonjakan (menit)
 EVENT_RETENTION_DAYS = _envint("NW_EVENT_RETENTION_DAYS", 7)
+EXEC_RETENTION_DAYS  = _envint("NW_EXEC_RETENTION_DAYS", 7)
 ALERT_RETENTION_DAYS = _envint("NW_ALERT_RETENTION_DAYS", 90)
 WEBHOOK_URL        = os.environ.get("NW_WEBHOOK_URL", "")  # Slack/Discord/Telegram/BOT webhook
-AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH", "/etc")
+AUDITD_WATCH_PATH  = os.environ.get("NW_AUDITD_WATCH_PATH",
+                                    "/etc,/var/spool/cron/crontabs")
 SNAP_MIN_SECONDS   = _envint("NW_SNAPSHOT_MIN", 20)        # jeda minimum antar snapshot berat
+FIM_PATHS          = os.environ.get("NW_FIM_PATHS",
+                                    "/etc,/root/.ssh,/var/spool/cron/crontabs")
+FIM_INTERVAL       = _envint("NW_FIM_INTERVAL", 3600)      # jeda antar pemeriksaan integritas (detik)
+FIM_MAX_BYTES      = _envint("NW_FIM_MAX_BYTES", 5_000_000)
+FIM_RETENTION_DAYS = _envint("NW_FIM_RETENTION_DAYS", 30)
 
 # ========== Regex helpers ==========
 _NETIDS = {"tcp", "udp", "udplite", "sctp", "dccp", "u_dgr", "u_str", "raw"}
@@ -107,8 +115,20 @@ def init():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL, actor TEXT, action TEXT, target TEXT,
         result TEXT);
+      CREATE TABLE IF NOT EXISTS exec_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, pid INTEGER, ppid INTEGER, uid INTEGER,
+        comm TEXT, exe TEXT, argv TEXT);
+      CREATE TABLE IF NOT EXISTS file_hashes (
+        path TEXT PRIMARY KEY, sha256 TEXT, size INTEGER, mtime TEXT);
+      CREATE TABLE IF NOT EXISTS fim_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, change TEXT, path TEXT, sha256 TEXT);
       CREATE INDEX IF NOT EXISTS ix_ne_ts ON network_events(ts);
       CREATE INDEX IF NOT EXISTS ix_lp_ts ON listening_ports(ts);
+      CREATE INDEX IF NOT EXISTS ix_exec_ts ON exec_events(ts);
+      CREATE INDEX IF NOT EXISTS ix_exec_pid ON exec_events(pid);
+      CREATE INDEX IF NOT EXISTS ix_fim_ts ON fim_changes(ts);
       CREATE INDEX IF NOT EXISTS ix_alerts_ts ON alerts(ts);
       CREATE INDEX IF NOT EXISTS ix_alerts_rule_seen ON alerts(rule, seen);
     """)
@@ -238,8 +258,9 @@ def snapshot(force=False):
 
 
 def add_alert(severity, rule, message, detail=None):
-    """Simpan alert. Lewati bila ada alert belum-dibaca dgn rule sama (cooldown)."""
-    if _recent_unseen(rule):
+    """Simpan alert. Lewati bila ada alert belum-dibaca dgn rule sama (cooldown)
+    atau bila rule ada di allowlist."""
+    if _recent_unseen(rule) or rule in rules.load_allowlist()["rules"]:
         return False
     _execute(
         "INSERT INTO alerts(ts,severity,rule,message,detail) VALUES(?,?,?,?,?)",
@@ -287,6 +308,56 @@ def recent_connections(limit=200):
     ]
 
 
+def recent_exec_events(minutes=15, limit=500):
+    rows = _execute(
+        "SELECT ts,pid,ppid,uid,comm,exe,argv FROM exec_events "
+        "WHERE ts >= datetime('now','localtime',?) ORDER BY id DESC LIMIT ?",
+        (f"-{minutes} minutes", limit),
+    )
+    return [
+        {"ts": r[0], "pid": r[1], "ppid": r[2], "uid": r[3],
+         "comm": r[4], "exe": r[5], "argv": r[6]}
+        for r in rows
+    ]
+
+
+def recent_connections_since(minutes=15, limit=500):
+    rows = _execute(
+        "SELECT ts,proc,local,peer,pid FROM network_events "
+        "WHERE ts >= datetime('now','localtime',?) ORDER BY id DESC LIMIT ?",
+        (f"-{minutes} minutes", limit),
+    )
+    return [
+        {"ts": r[0], "proc": r[1], "local": r[2], "peer": r[3], "pid": r[4]}
+        for r in rows
+    ]
+
+
+def timeline(limit=300, kind=None):
+    """Linimasa gabungan: eksekusi, koneksi, perubahan file, dan alert."""
+    items = []
+    if kind in (None, "exec"):
+        items += [{"ts": r[0], "kind": "exec",
+                   "text": f"{r[1]} {r[2]} {r[3]}".strip()}
+                  for r in _execute("SELECT ts,comm,exe,argv FROM exec_events "
+                                    "ORDER BY id DESC LIMIT ?", (limit,))]
+    if kind in (None, "net"):
+        items += [{"ts": r[0], "kind": "net", "text": f"{r[1]} {r[2]} -> {r[3]}"}
+                  for r in _execute("SELECT ts,proc,local,peer FROM network_events "
+                                    "ORDER BY id DESC LIMIT ?", (limit,))]
+    if kind in (None, "file"):
+        items += [{"ts": r[0], "kind": "file", "text": f"{r[1]} {r[2]}"}
+                  for r in _execute("SELECT ts,change,path FROM fim_changes "
+                                    "ORDER BY id DESC LIMIT ?", (limit,))]
+    if kind in (None, "alert"):
+        items += [{"ts": r[0], "kind": "alert", "severity": r[1],
+                   "text": f"[{r[2]}] {r[3]}"}
+                  for r in _execute("SELECT ts,severity,rule,message FROM alerts "
+                                    "ORDER BY id DESC LIMIT ?", (limit,))]
+    items.sort(key=lambda x: x["ts"], reverse=True)
+    return items[:limit]
+
+
 def recent_ports(limit=100):
     rows = _execute(
         "SELECT ts,proto,addr,port,proc FROM listening_ports "
@@ -297,6 +368,120 @@ def recent_ports(limit=100):
         {"ts": r[0], "proto": r[1], "addr": r[2], "port": r[3], "proc": r[4]}
         for r in rows
     ]
+
+
+def ingest_exec_events(events):
+    """Simpan execve baru (dedupe via seq audit). Kembalikan yang benar-benar baru."""
+    if not events:
+        return []
+    ensure()
+    row = _execute("SELECT value FROM meta WHERE key='last_exec_seq'")
+    last = int(row[0][0]) if row else None
+    max_seq = max(e["seq"] for e in events)
+    if last is not None and max_seq < last:   # auditd restart / seq wrap
+        last = None
+    fresh = [e for e in events if last is None or e["seq"] > last]
+    if fresh:
+        con = sqlite3.connect(DB_PATH)
+        try:
+            con.executemany(
+                "INSERT INTO exec_events(ts,pid,ppid,uid,comm,exe,argv) "
+                "VALUES(?,?,?,?,?,?,?)",
+                [(e["ts"], e.get("pid"), e.get("ppid"), e.get("uid"),
+                  e.get("comm"), e.get("exe"), e.get("argv")) for e in fresh],
+            )
+            con.execute(
+                "DELETE FROM exec_events WHERE ts < datetime('now','localtime',?)",
+                (f"-{EXEC_RETENTION_DAYS} days",),
+            )
+            con.commit()
+        finally:
+            con.close()
+    _execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_exec_seq',?)",
+             (str(max_seq),))
+    return fresh
+
+
+def list_exec_events(limit=200):
+    rows = _execute(
+        "SELECT ts,pid,ppid,uid,comm,exe,argv FROM exec_events "
+        "ORDER BY id DESC LIMIT ?",
+        (limit,),
+    )
+    return [
+        {"ts": r[0], "pid": r[1], "ppid": r[2], "uid": r[3],
+         "comm": r[4], "exe": r[5], "argv": r[6]}
+        for r in rows
+    ]
+
+
+def exec_lineage(pid, depth=8):
+    """Rantai induk (parent chain) sebuah pid dari exec_events — process tree."""
+    chain, seen = [], set()
+    cur = pid
+    while cur and cur not in seen and len(chain) < depth:
+        seen.add(cur)
+        rows = _execute(
+            "SELECT pid,ppid,comm,exe,argv FROM exec_events WHERE pid=? "
+            "ORDER BY id DESC LIMIT 1", (cur,),
+        )
+        if not rows:
+            break
+        p, pp, comm, exe, argv = rows[0]
+        chain.append({"pid": p, "ppid": pp, "comm": comm, "exe": exe, "argv": argv})
+        cur = pp
+    return chain
+
+
+def fim_check(paths, max_bytes=None):
+    """Bandingkan hash file kini vs baseline. Kembalikan daftar (change, path, sha256).
+
+    Run pertama (belum ada baseline) hanya menyimpan baseline, tanpa perubahan.
+    """
+    max_bytes = max_bytes or FIM_MAX_BYTES
+    current = {f["path"]: f for f in lc.hash_tree(paths, max_bytes)}
+    old = {r[0]: r[1] for r in _execute("SELECT path, sha256 FROM file_hashes")}
+    changes = []
+    if old:                                  # baseline pertama = senyap, tanpa banding
+        for p, f in current.items():
+            prev = old.get(p)
+            if prev is None:
+                changes.append(("added", p, f["sha256"]))
+            elif prev != f["sha256"]:
+                changes.append(("modified", p, f["sha256"]))
+        changes += [("removed", p, None) for p in old if p not in current]
+
+    con = sqlite3.connect(DB_PATH)
+    try:
+        con.execute("DELETE FROM file_hashes")
+        con.executemany(
+            "INSERT INTO file_hashes(path,sha256,size,mtime) VALUES(?,?,?,?)",
+            [(p, f["sha256"], f["size"], f["mtime"]) for p, f in current.items()],
+        )
+        if changes:
+            con.executemany(
+                "INSERT INTO fim_changes(ts,change,path,sha256) VALUES(?,?,?,?)",
+                [(_now(), c, p, h) for c, p, h in changes],
+            )
+            con.execute("DELETE FROM fim_changes WHERE ts < datetime('now','localtime',?)",
+                        (f"-{FIM_RETENTION_DAYS} days",))
+        con.commit()
+    finally:
+        con.close()
+    _execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fim_last',?)", (_now(),))
+    return changes
+
+
+def fim_status():
+    tracked = _execute("SELECT COUNT(*) FROM file_hashes")[0][0]
+    row = _execute("SELECT value FROM meta WHERE key='fim_last'")
+    changes = _execute(
+        "SELECT ts,change,path FROM fim_changes ORDER BY id DESC LIMIT 50")
+    return {
+        "tracked": tracked,
+        "last": row[0][0] if row else None,
+        "changes": [{"ts": c[0], "change": c[1], "path": c[2]} for c in changes],
+    }
 
 
 def log_action(actor, action, target, result):
@@ -320,11 +505,11 @@ def list_actions(limit=100):
 
 def rule_stats():
     """Ringkasan semua rule: jumlah trigger + terakhir kali (untuk halaman Rules)."""
-    rules = ["new_listening_port", "ssh_bruteforce", "failed_services",
-             "portscan", "file_access", "execve_suspicious", "sudo_burst",
-             "conn_spike"]
+    rule_names = ["new_listening_port", "ssh_bruteforce", "failed_services",
+                  "portscan", "file_access", "execve_suspicious", "sudo_burst",
+                  "conn_spike", "file_integrity", "reverse_shell"]
     out = []
-    for rule in rules:
+    for rule in rule_names:
         row = _execute(
             "SELECT COUNT(*), MAX(ts), "
             "(SELECT severity FROM alerts a2 WHERE a2.rule=r.rule ORDER BY a2.id DESC LIMIT 1), "
@@ -357,4 +542,35 @@ if __name__ == "__main__":
     assert _port("0.0.0.0:*") == "*"
     assert parsed[0]["proc"] == "sshd" and parsed[0]["pid"] == 955
     print(f"[ok] db.py parse valid ({len(parsed)} baris, assert lulus)")
+
+    # exec_events: ingest + dedupe seq + lineage (pakai DB sementara)
+    import tempfile
+    globals()["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "t.db")
+    init()
+    ev = [
+        {"seq": 10, "ts": _now(), "pid": 100, "ppid": 1,
+         "uid": 0, "comm": "bash", "exe": "/bin/bash", "argv": "bash"},
+        {"seq": 11, "ts": _now(), "pid": 101, "ppid": 100,
+         "uid": 0, "comm": "curl", "exe": "/usr/bin/curl", "argv": "curl x"},
+    ]
+    assert len(ingest_exec_events(ev)) == 2
+    assert len(ingest_exec_events(ev)) == 0            # seq sama -> dedupe
+    assert len(list_exec_events()) == 2
+    assert [c["pid"] for c in exec_lineage(101)] == [101, 100]
+    print("[ok] db.py exec_events ingest/dedupe/lineage valid")
+
+    # FIM: baseline senyap, lalu deteksi modifikasi
+    d = tempfile.mkdtemp()
+    fp = os.path.join(d, "cfg.conf")
+    with open(fp, "w") as fh:
+        fh.write("a")
+    assert fim_check([d]) == []                        # baseline pertama = senyap
+    assert fim_status()["tracked"] == 1
+    assert fim_status()["changes"] == []               # baseline tak menulis perubahan
+    with open(fp, "w") as fh:
+        fh.write("b")
+    ch = fim_check([d])
+    assert len(ch) == 1 and ch[0][0] == "modified", ch
+    assert fim_status()["changes"][0]["change"] == "modified"
+    print("[ok] db.py FIM baseline/detect valid")
 

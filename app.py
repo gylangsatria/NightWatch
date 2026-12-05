@@ -13,7 +13,8 @@ ALLOW_ACTIONS = os.environ.get("NW_ALLOW_ACTIONS", "0") == "1"
 
 db.init()
 app = Flask(__name__)
-monitor.start()  # scheduler kontinyu (NW_SCHEDULER=0 untuk nonaktif)
+if os.environ.get("NW_ROLE", "all") != "web":   # peran `web` murni tanpa collector
+    monitor.start()  # scheduler kontinyu (NW_SCHEDULER=0 untuk nonaktif)
 
 @app.before_request
 def _guard():
@@ -60,7 +61,8 @@ def page_processes():
 
 @app.route("/audit")
 def page_audit():
-    return render_template("audit.html", data=lc.audit())
+    return render_template("audit.html", data=lc.audit(),
+                           execs=db.list_exec_events(), fim=db.fim_status())
 
 @app.route("/history")
 def page_history():
@@ -78,6 +80,10 @@ def page_alerts():
 @app.route("/events")
 def page_events():
     return render_template("events.html", data=db.recent_connections())
+
+@app.route("/timeline")
+def page_timeline():
+    return render_template("timeline.html", data=db.timeline())
 
 @app.route("/rules")
 def page_rules():
@@ -182,5 +188,36 @@ def api_packages():
 def api_audit():
     return jsonify(lc.audit())
 
+@app.route("/api/exec")
+def api_exec():
+    """Exec events (process tree). ?pid= -> rantai induk; tanpa argumen -> daftar."""
+    pid = request.args.get("pid", type=int)
+    if pid:
+        return jsonify({"lineage": db.exec_lineage(pid)})
+    return jsonify({"exec": db.list_exec_events()})
+
+@app.route("/api/fim")
+def api_fim():
+    return jsonify(db.fim_status())
+
+@app.route("/api/timeline")
+def api_timeline():
+    kind = request.args.get("kind") or None
+    return jsonify({"timeline": db.timeline(kind=kind)})
+
+def _serve():
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", 5000))
+    try:                                    # WSGI ringan bila tersedia
+        from waitress import serve
+        serve(app, host=host, port=port, threads=8)
+    except ImportError:
+        app.run(host=host, port=port, debug=False)
+
+
 if __name__ == "__main__":
-    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)), debug=False)
+    # NW_ROLE: all (default) | collector (daemon tanpa web) | web (UI tanpa collector)
+    if os.environ.get("NW_ROLE", "all") == "collector":
+        monitor.run_forever()
+    else:
+        _serve()
