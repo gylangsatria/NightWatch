@@ -299,7 +299,7 @@ def check_external_rules():
     allow = rules.load_allowlist()
     cache = {}
     for r in defined:
-        if r.get("name") in allow["rules"]:
+        if not r.get("name") or r.get("name") in allow["rules"]:
             continue
         window = int(r.get("window", 15))
         key = (r.get("source"), window)

@@ -155,9 +155,10 @@ def save_rules(items):
     if not isinstance(items, list):
         raise ValueError("rules harus berupa array")
     for r in items:
-        if not isinstance(r, dict) or r.get("source") not in ("exec", "journal", "network") \
+        if not isinstance(r, dict) or not r.get("name") \
+                or r.get("source") not in ("exec", "journal", "network") \
                 or not r.get("match") or not _compiles(r["match"]):
-            raise ValueError(f"rule tidak valid (butuh source exec/journal/network + match regex): {r!r}")
+            raise ValueError(f"rule tidak valid (butuh name, source exec/journal/network, match regex): {r!r}")
     global _rules_cache
     _atomic_write(DEFAULT_RULES, items)
     _rules_cache = (None, [])
