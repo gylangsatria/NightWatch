@@ -9,7 +9,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py logcollector.py db.py monitor.py translations.py ./
+COPY app.py logcollector.py db.py monitor.py translations.py rules.py ./
 COPY templates ./templates
 COPY static ./static
 

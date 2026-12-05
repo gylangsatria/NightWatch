@@ -2,10 +2,12 @@
 logcollector.py — Kumpulkan log dari berbagai sumber bawaan Linux.
 Semua fungsi mengembalikan dict/list siap-JSON untuk Flask.
 """
+import hashlib
 import os
 import re
-import subprocess
 import shutil
+import stat
+import subprocess
 import time
 from datetime import datetime
 
@@ -72,6 +74,47 @@ def read_file(path, tail=200):
         return [l.rstrip("\n") for l in lines[-tail:]]
     except Exception as e:
         return [f"[error] {e}"]
+
+
+# ========== File Integrity Monitoring ==========
+def _hash_file(path, max_bytes):
+    """sha256 + metadata sebuah file biasa; None bila bukan regular file/terlalu besar."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return {
+            "path": path,
+            "sha256": h.hexdigest(),
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+    except OSError:
+        return None
+
+
+def hash_tree(paths, max_bytes=5_000_000):
+    """Hash semua regular file di bawah `paths` (file atau direktori)."""
+    out, seen = [], set()
+    for root in paths:
+        if os.path.isfile(root):
+            candidates = [root]
+        elif os.path.isdir(root):
+            candidates = [os.path.join(dp, n) for dp, _, ns in os.walk(root) for n in ns]
+        else:
+            continue
+        for f in candidates:
+            if f in seen:
+                continue
+            seen.add(f)
+            info = _hash_file(f, max_bytes)
+            if info:
+                out.append(info)
+    return out
 
 
 # ========== Summary ==========

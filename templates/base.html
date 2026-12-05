@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}NightWatch{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="{{ url_for('static', filename='tailwind.js') }}"
+          onerror="var s=document.createElement('script');s.src='https://cdn.tailwindcss.com';document.head.appendChild(s);"></script>
   <script>
-    tailwind.config = { darkMode: "class" };
+    window.tailwind = window.tailwind || {};
+    window.tailwind.config = { darkMode: "class" };
   </script>
 </head>
 <body class="bg-slate-950 text-slate-200 min-h-screen flex">
@@ -32,6 +34,7 @@
         ('/packages', 'packages'),
         ('/search', 'search'),
         ('/events', 'events'),
+        ('/timeline', 'timeline'),
         ('/rules', 'rules'),
         ('/alerts', 'alerts')
       ] %}

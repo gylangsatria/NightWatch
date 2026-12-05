@@ -20,6 +20,7 @@ import urllib.request
 
 import logcollector as lc
 import db
+import rules
 import translations
 
 _IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
@@ -148,13 +149,37 @@ def check_execve_suspicious(events=None):
         if not _audit_available():
             return
         events = lc.exec_events("recent")
+    allowed = rules.load_allowlist()["procs"]
     susp = [e for e in events
-            if e.get("exe") and re.match(r"^/(?:tmp|dev/shm|var/tmp|run)/", e["exe"])]
+            if e.get("exe") and re.match(r"^/(?:tmp|dev/shm|var/tmp|run)/", e["exe"])
+            and e.get("comm") not in allowed]
     if not susp:
         return
     detail = "; ".join(f"{e['exe']} {e['argv']}".strip() for e in susp[:5])
     db.add_alert("high", "execve_suspicious",
                  translations.fmt("alert_execve", n=len(susp)), detail)
+
+
+_last_fim = 0.0
+
+
+def check_file_integrity():
+    """Bandingkan hash file vs baseline pada interval FIM -> alert bila berubah."""
+    global _last_fim
+    now = time.monotonic()
+    if now - _last_fim < db.FIM_INTERVAL:
+        return
+    _last_fim = now
+    paths = [p.strip() for p in db.FIM_PATHS.split(",") if p.strip()]
+    if not paths:
+        return
+    changes = db.fim_check(paths)
+    allow = rules.load_allowlist()
+    changes = [c for c in changes if not any(rx.search(c[1]) for rx in allow["paths"])]
+    if changes:
+        detail = "; ".join(f"{c}:{p}" for c, p, _ in changes[:8])
+        db.add_alert("high", "file_integrity",
+                     translations.fmt("alert_fim", n=len(changes)), detail)
 
 
 def check_portscan():
@@ -226,6 +251,66 @@ def check_conn_spike():
                                           mins=db.BASELINE_MINS, avg=int(avg)))
 
 
+# ========== Reverse shell & aturan eksternal ==========
+_SHELL_RE = re.compile(r"(?:^|/)(sh|bash|dash|zsh|nc|ncat|socat|python\d?|perl|php|ruby)$")
+_LOOPBACK = ("127.", "::1", "localhost")
+
+
+def _is_external(peer):
+    h = _host(peer)
+    return h not in ("?", "*", "0.0.0.0") and not h.startswith(_LOOPBACK)
+
+
+def check_reverse_shell():
+    """Shell/net-tool yang punya koneksi keluar = indikasi reverse shell."""
+    shells = {e["pid"]: e for e in db.recent_exec_events(15)
+              if e.get("pid") and _SHELL_RE.search(e.get("exe") or e.get("comm") or "")}
+    if not shells:
+        return
+    for c in db.recent_connections_since(15):
+        if c.get("pid") in shells and _is_external(c["peer"]):
+            e = shells[c["pid"]]
+            db.add_alert("high", "reverse_shell",
+                         translations.fmt("alert_reverse_shell",
+                                          proc=e.get("comm") or e.get("exe") or "?",
+                                          peer=c["peer"]),
+                         f"{e.get('exe')} {e.get('argv')} -> {c['peer']}")
+
+
+def _rule_source(src, minutes):
+    if src == "exec":
+        return [f"{e.get('exe','')} {e.get('argv','')}".strip()
+                for e in db.recent_exec_events(minutes)]
+    if src == "network":
+        return [f"{c.get('proc','')} {c.get('local','')} {c.get('peer','')}".strip()
+                for c in db.recent_connections_since(minutes)]
+    if src == "journal":
+        return lc.run(["journalctl", "--since", f"-{minutes} min",
+                       "--no-pager", "-n", "1000"])
+    return []
+
+
+def check_external_rules():
+    """Evaluasi rule dari berkas eksternal (rules.json / rules.yml)."""
+    defined = rules.load_rules()
+    if not defined:
+        return
+    allow = rules.load_allowlist()
+    cache = {}
+    for r in defined:
+        if r.get("name") in allow["rules"]:
+            continue
+        window = int(r.get("window", 15))
+        key = (r.get("source"), window)
+        if key not in cache:
+            cache[key] = _rule_source(r.get("source"), window)
+        hits = [v for v in cache[key] if rules.matches(r, v)]
+        if len(hits) >= int(r.get("threshold", 1)):
+            db.add_alert(r.get("severity", "medium"), r["name"],
+                         r.get("message") or r["name"],
+                         "; ".join(sorted(set(hits))[:5]))
+
+
 # ========== Respons aktif ==========
 _BLOCK_CHAIN = "NW_BLOCK"
 
@@ -268,6 +353,8 @@ def block_ip(ip):
     """Tambah DROP ke chain NW_BLOCK agar tidak mengacak rule iptables lain."""
     if not _valid_ip(ip):
         result = "IP tidak valid"
+    elif ip in rules.load_allowlist()["ips"]:
+        result = "IP di allowlist (ditolak)"
     elif not lc.have("iptables"):
         result = "iptables tidak tersedia"
     else:
@@ -305,6 +392,45 @@ def dispatch(action, payload):
     return {"result": f"action tidak dikenal: {a}"}
 
 
+# ========== Event stream (audit.log) ==========
+_AUDIT_LOG = "/var/log/audit/audit.log"
+_stream_on = False
+
+
+def _stream_execve(stop_evt):
+    """Tail audit.log dan ingest execve real-time (mengganti poll ausearch)."""
+    proc = subprocess.Popen(["tail", "-n", "0", "-F", _AUDIT_LOG],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True)
+    buf, last = [], time.monotonic()
+    try:
+        for line in proc.stdout:
+            buf.append(line.rstrip("\n"))
+            if buf and time.monotonic() - last >= 1.0:
+                fresh = db.ingest_exec_events(lc._parse_execve(buf))
+                check_execve_suspicious(fresh)
+                buf, last = [], time.monotonic()
+            if stop_evt.is_set():
+                break
+    except Exception as e:
+        db.log_action("scheduler", "exec_stream", _AUDIT_LOG, f"berhenti: {e}")
+    finally:
+        proc.terminate()
+
+
+def start_stream():
+    """Aktifkan ingest execve event-driven bila audit.log bisa dibaca."""
+    global _stream_on
+    if _stream_on or os.environ.get("NW_STREAM", "1") == "0":
+        return False
+    if not lc.have("tail") or not os.access(_AUDIT_LOG, os.R_OK):
+        return False
+    _stream_on = True
+    threading.Thread(target=_stream_execve, args=(threading.Event(),),
+                     daemon=True).start()
+    return True
+
+
 # ========== Scheduler ==========
 _sched_on = False
 
@@ -312,12 +438,15 @@ _sched_on = False
 def tick():
     db.snapshot()           # rule ringan (network, ssh, failed_services)
     check_file_access()
-    if _audit_available():
+    if _audit_available() and not _stream_on:
         fresh = db.ingest_exec_events(lc.exec_events("recent"))
         check_execve_suspicious(fresh)
+    check_reverse_shell()
+    check_file_integrity()
     check_portscan()
     check_sudo_burst()
     check_conn_spike()
+    check_external_rules()
     notify_new_alerts()
 
 
@@ -336,4 +465,11 @@ def start():
         return
     _sched_on = True
     threading.Thread(target=_loop, daemon=True).start()
+    start_stream()
+
+
+def run_forever():
+    """Mode daemon (NW_ROLE=collector): jalankan loop di thread utama."""
+    start()
+    _loop()
 

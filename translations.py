@@ -25,6 +25,7 @@ STRINGS = {
     "packages":   {"id": "Paket",            "en": "Packages"},
     "search":     {"id": "Pencarian",        "en": "Search"},
     "events":     {"id": "Peristiwa",        "en": "Events"},
+    "timeline":   {"id": "Linimasa",         "en": "Timeline"},
     "rules":      {"id": "Aturan",           "en": "Rules"},
     "alerts":     {"id": "Peringatan",       "en": "Alerts"},
 
@@ -36,6 +37,7 @@ STRINGS = {
     "packages_heading":{"id": "Aktivitas Paket",        "en": "Package Activity"},
     "search_heading":  {"id": "Cari Kata Kunci",        "en": "Keyword Search"},
     "events_heading":  {"id": "Peristiwa Jaringan",     "en": "Network Events"},
+    "timeline_heading":{"id": "Linimasa Peristiwa",     "en": "Event Timeline"},
     "rules_heading":   {"id": "Aturan & Respons",       "en": "Rules & Response"},
     "alerts_heading":  {"id": "Peringatan Keamanan",    "en": "Security Alerts"},
 
@@ -90,6 +92,13 @@ STRINGS = {
     "th_ppid":            {"id": "PPID",     "en": "PPID"},
     "th_argv":            {"id": "Argumen",  "en": "Arguments"},
     "no_exec":            {"id": "Belum ada data eksekusi.", "en": "No execution data yet."},
+    "fim_title":          {"id": "Integritas File (FIM)", "en": "File Integrity (FIM)"},
+    "fim_tracked":        {"id": "file dipantau", "en": "files tracked"},
+    "fim_last":           {"id": "scan terakhir", "en": "last scan"},
+    "fim_no_changes":     {"id": "Tidak ada perubahan sejak baseline.",
+                           "en": "No changes since baseline."},
+    "th_change":          {"id": "Perubahan", "en": "Change"},
+    "th_path":            {"id": "Path",      "en": "Path"},
 
     # Riwayat Shell
     "scanned_users":      {"id": "User yang di-scan:",              "en": "Scanned users:"},
@@ -134,6 +143,17 @@ STRINGS = {
     "events_warning":     {"id": "Aksi respons aktif membutuhkan izin sudo/iptables dan menyerang host secara langsung — gunakan dengan hati-hati.",
                            "en": "Active response actions require sudo/iptables privileges and touch the host directly — use with care."},
 
+    # Linimasa
+    "timeline_sub": {"id": "gabungan eksekusi, koneksi, perubahan file & alert",
+                     "en": "merged executions, connections, file changes & alerts"},
+    "th_kind":      {"id": "Jenis",     "en": "Kind"},
+    "tl_event":     {"id": "Peristiwa", "en": "Event"},
+    "tl_all":       {"id": "Semua",     "en": "All"},
+    "tl_exec":      {"id": "Eksekusi",  "en": "Exec"},
+    "tl_net":       {"id": "Jaringan",  "en": "Network"},
+    "tl_file":      {"id": "File",      "en": "File"},
+    "tl_alert":     {"id": "Alert",     "en": "Alert"},
+
     # Pencarian
     "search_placeholder": {"id": "Cari kata kunci di journalctl, auth.log, dan bash_history...",
                            "en": "Search keywords in journalctl, auth.log, and bash_history..."},
@@ -165,6 +185,10 @@ STRINGS = {
                              "en": "{n} new access to {paths}"},
     "alert_execve":         {"id": "{n} eksekusi mencurigakan (tmp/devshm)",
                              "en": "{n} suspicious executions (tmp/devshm)"},
+    "alert_fim":            {"id": "{n} perubahan file (integritas) terdeteksi",
+                             "en": "{n} file integrity change(s) detected"},
+    "alert_reverse_shell":  {"id": "Kemungkinan reverse shell: {proc} -> {peer}",
+                             "en": "Possible reverse shell: {proc} -> {peer}"},
     "alert_portscan":       {"id": "Kemungkinan port scan dari {ip} ({n} port)",
                              "en": "Possible port scan from {ip} ({n} ports)"},
     "alert_sudo_burst":     {"id": "{n} pemakaian sudo dalam {window}",
