@@ -255,6 +255,14 @@ Daftar IoC lokal (`iocs.json`, lihat `iocs.example.json`; override via `NW_IOC_F
 
 `domains`/`ips` exact-match (domain case-insensitive), `regex` diuji ke host. Dimuat ulang otomatis saat berubah. Redam false-positive lewat `allowlist.json` (`procs` untuk `suspicious_command`, `rules` untuk mematikan rule tertentu). **Tanpa `iocs.json`**, `ioc_connection` nonaktif dan `suspicious_url` hanya memakai heuristik (IP mentah/TLD/DGA).
 
+Cakupan tiap jenis IoC (penting agar tidak salah harap):
+
+- **`ips`** hanya cocok bila koneksi ke IP itu **berstatus ESTABLISHED pada saat snapshot** (`ss -tunp`, tiap `NW_SCHED_SECONDS`, default 60s). Koneksi sekejap (mis. `curl` lalu selesai) biasanya sudah tertutup sebelum snapshot → tak terlihat. `ss` tidak punya nama domain, jadi koneksi keluar hanya bisa dicocokkan lewat IP.
+- **`domains`** dan **`regex`** dicocokkan terhadap **argv** proses (`suspicious_url`), jadi butuh rule auditd `execve`. Rule itu dipasang `install.sh` (dan dijaga monitor) di `/etc/audit/rules.d/nightwatch.rules`; tanpa itu `audit.log` hanya berisi record file-watch dan `argv` selalu kosong.
+- IP rentang dokumentasi/RFC 5737 (`203.0.113.0/24`, `198.51.100.0/24`, `192.0.2.0/24`) tidak bisa dijangkau, jadi tak akan pernah menghasilkan koneksi — pakai IP yang benar-benar bisa dihubungi saat menguji.
+
+Verifikasi cepat: `python3 db.py` (parser `ss`), lalu `curl -s http://evil.tk/` setelah menambah `evil.tk` ke `domains` → alert `suspicious_url`.
+
 ## Pengaturan (GUI)
 
 Halaman `/settings` mengedit config langsung dari browser:

@@ -24,6 +24,21 @@ fi
 .venv/bin/pip install -q -r requirements.txt
 echo "venv siap. Jalan manual:  .venv/bin/python app.py   ->  http://127.0.0.1:5000"
 
+# Rule auditd execve: sumber argv untuk deteksi command/URL & IoC domain.
+# Tanpa ini auditd hanya menulis record file-watch -> argv selalu kosong.
+if command -v auditctl >/dev/null && command -v augenrules >/dev/null; then
+    root mkdir -p /etc/audit/rules.d
+    root tee /etc/audit/rules.d/nightwatch.rules >/dev/null <<'EOF'
+# dikelola NightWatch — jangan edit manual
+-a always,exit -F arch=b64 -S execve -S execveat -F key=nw_exec
+-a always,exit -F arch=b32 -S execve -S execveat -F key=nw_exec
+EOF
+    root systemctl enable --now auditd >/dev/null 2>&1 || true
+    root augenrules --load >/dev/null 2>&1 || true
+    echo "rule auditd execve dipasang (sumber event eksekusi)"
+fi
+
+
 # Mode service (root, agar bisa baca journal/dmesg/lastb) bila systemd tersedia
 if command -v systemctl >/dev/null && [ -d /run/systemd/system ]; then
     here=$(pwd)

@@ -46,9 +46,15 @@ def _audit_available():
 
 _RULES_FILE = "/etc/audit/rules.d/nightwatch.rules"
 
+# execve/execveat (x86_64 59/322, aarch64 221/281). Tanpa rule ini auditd tak
+# pernah menulis record EXECVE, sehingga argv selalu kosong dan deteksi
+# command/URL (termasuk IoC domain) tak bisa mencocokkan apa pun.
+_EXEC_RULES = ("-a always,exit -F arch=b64 -S execve -S execveat -F key=nw_exec\n"
+               "-a always,exit -F arch=b32 -S execve -S execveat -F key=nw_exec\n")
+
 
 def _persist_audit_rules(paths):
-    """Tulis rule watch ke rules.d agar bertahan lintas reboot (butuh root)."""
+    """Tulis rule execve + watch ke rules.d agar bertahan lintas reboot (root)."""
     if os.geteuid() != 0 or not paths:
         return
     if not os.path.isdir(os.path.dirname(_RULES_FILE)):
@@ -56,6 +62,7 @@ def _persist_audit_rules(paths):
     try:
         with open(_RULES_FILE, "w") as f:
             f.write("# dikelola NightWatch — jangan edit manual\n")
+            f.write(_EXEC_RULES)
             for p in paths:
                 f.write(f"-w {p} -p wa -k nw_watch\n")
     except OSError as e:
@@ -187,7 +194,7 @@ def check_portscan():
     """IP yang tersambung ke > PORTSCAN_MAXPORTS port lokal kita -> suspek scan."""
     net = lc.network()
     counts = {}
-    for r in _parse_estab(net.get("established") or []):
+    for r in db._parse(net.get("established") or []):
         home = _host(r["peer"])
         if home in ("?", "*", "0.0.0.0"):
             continue
@@ -198,18 +205,6 @@ def check_portscan():
                      translations.fmt("alert_portscan", ip=h, n=len(ps)),
                      translations.fmt("detail_local_ports",
                                       ports=", ".join(sorted(ps)[:10])))
-
-
-def _parse_estab(lines):
-    """Parse `ss -tunp state established` -> dict(local, peer)."""
-    out = []
-    for ln in lines:
-        t = ln.split()
-        if len(t) < 6 or t[0] not in db._NETIDS:
-            continue
-        out.append({"local": t[4], "peer": t[5]})
-    return out
-
 
 
 def check_sudo_burst():

@@ -73,19 +73,29 @@ def _port(addr):
     return addr.rsplit(":", 1)[-1]
 
 
+_STATES = {"ESTAB", "LISTEN", "UNCONN", "SYN-SENT", "SYN-RECV", "TIME-WAIT",
+           "CLOSE-WAIT", "FIN-WAIT-1", "FIN-WAIT-2", "LAST-ACK", "CLOSING",
+           "CLOSED"}
+
+
 def _parse(lines):
-    """Parse output `ss -tulpn` / `ss -tunp established` menjadi daftar dict."""
+    """Parse output `ss -tulpn` / `ss -tunp established` menjadi daftar dict.
+
+    `ss` menghilangkan kolom State saat output difilter (`state established`),
+    jadi local/peer diambil dari dua token terakhir dan state dikenali namanya.
+    """
     rows = []
     for ln in lines:
-        t = ln.split()
-        if len(t) < 6 or t[0] not in _NETIDS:
+        # token proses `users:(("sshd",pid=955,fd=4))` tidak mengandung spasi
+        t = [x for x in ln.split() if not x.startswith("users:(")]
+        if len(t) < 5 or t[0] not in _NETIDS:
             continue
         m = _PROCRE.search(ln)
         rows.append({
             "proto": t[0],
-            "state": t[1],
-            "local": t[4],
-            "peer": t[5],
+            "state": t[1] if t[1] in _STATES else "",
+            "local": t[-2],
+            "peer": t[-1],
             "proc": m.group(1) if m else "?",
             "pid": int(m.group(2)) if m else None,
         })
@@ -589,6 +599,15 @@ if __name__ == "__main__":
     assert _port("127.0.0.1:5432") == "5432"
     assert _port("0.0.0.0:*") == "*"
     assert parsed[0]["proc"] == "sshd" and parsed[0]["pid"] == 955
+    assert parsed[0]["state"] == "LISTEN" and parsed[0]["peer"] == "0.0.0.0:*"
+    # `ss` tanpa kolom State (mis. `ss -tunp state established`): kolom bergeser
+    estab = [
+        "Netid Recv-Q Send-Q Local Address:Port Peer Address:Port Process",
+        'tcp   0      0      10.1.80.11:54704   162.159.198.2:8443  users:(("firefox",pid=42,fd=9))',
+    ]
+    e = _parse(estab)[0]
+    assert e["local"] == "10.1.80.11:54704" and e["peer"] == "162.159.198.2:8443", e
+    assert e["state"] == "" and e["proc"] == "firefox" and e["pid"] == 42, e
     print(f"[ok] db.py parse valid ({len(parsed)} baris, assert lulus)")
 
     # exec_events: ingest + dedupe seq + lineage (pakai DB sementara)

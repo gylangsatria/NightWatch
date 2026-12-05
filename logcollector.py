@@ -186,6 +186,8 @@ def audit():
 # ========== Exec events (process tree + argv) ==========
 _AUDIT_ID = re.compile(r"audit\((\d+)(?:\.\d+)?:(\d+)\)")
 _KV = re.compile(r'(\w+)=("[^"]*"|[^\s"]+)')
+# execve=59 / execveat=322 (x86_64), execve=221 / execveat=281 (aarch64)
+_EXEC_SYSCALLS = {"59", "322", "221", "281"}
 
 
 def _decode(v):
@@ -199,23 +201,31 @@ def _decode(v):
 
 
 def _parse_execve(lines):
-    """Gabungkan record SYSCALL + EXECVE per audit-id jadi satu event execve."""
+    """Gabungkan record SYSCALL + EXECVE per audit-id jadi satu event execve.
+
+    Record SYSCALL non-execve (mis. dari rule file-watch `nw_watch`) dibuang —
+    tanpa filter itu setiap penulisan file tampak sebagai proses baru.
+    """
     events = {}
     for line in lines:
         m = _AUDIT_ID.search(line)
         if not m:
             continue
         seq = int(m.group(2))
-        ev = events.setdefault(seq, {"seq": seq, "epoch": int(m.group(1)), "argv": []})
         kind = re.match(r"type=(\w+)", line)
+        kname = kind.group(1) if kind else ""
         fields = dict(_KV.findall(line))
-        if kind and kind.group(1) == "SYSCALL":
+        if kname == "SYSCALL" and fields.get("syscall") not in _EXEC_SYSCALLS:
+            events.pop(seq, None)
+            continue
+        ev = events.setdefault(seq, {"seq": seq, "epoch": int(m.group(1)), "argv": []})
+        if kname == "SYSCALL":
             for k in ("pid", "ppid", "uid"):
                 if fields.get(k, "").isdigit():
                     ev[k] = int(fields[k])
             ev["comm"] = _decode(fields.get("comm", ""))
             ev["exe"] = _decode(fields.get("exe", ""))
-        elif kind and kind.group(1) == "EXECVE":
+        elif kname == "EXECVE":
             argc = int(fields.get("argc", 0) or 0)
             ev["argv"] = [_decode(fields[f"a{i}"]) for i in range(argc) if f"a{i}" in fields]
     out = []
