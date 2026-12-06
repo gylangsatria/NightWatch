@@ -8,6 +8,20 @@ Pertanyaan umum soal pemasangan, konfigurasi, deteksi, dan keamanan ada di **[F.
 
 ---
 
+Pertanyaan umum soal pemasangan, konfigurasi, deteksi, dan keamanan ada di **[F.A.Q.md](F.A.Q.md)**.
+
+## Tampilan
+
+| | |
+| --- | --- |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Peringatan](docs/screenshots/alerts.png) |
+| **Dasbor** — kondisi host & sesi | **Peringatan** — alert & log aksi respons |
+| ![Proses](docs/screenshots/processes.png) | ![Jaringan](docs/screenshots/network.png) |
+| **Proses** — top CPU/memori & kill tree | **Jaringan** — port listening & koneksi |
+| ![Audit](docs/screenshots/audit.png) | ![Pengaturan](docs/screenshots/settings.png) |
+| **Audit** — execve, process tree & FIM | **Pengaturan** — allowlist, IoC & deny-list |
+
+---
 ## Fitur & sumber data
 
 | Halaman | Data yang ditampilkan | Sumber |
