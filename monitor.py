@@ -285,7 +285,7 @@ def check_file_access():
     db.add_alert("medium", "file_access",
                  translations.fmt("alert_file_access", n=count - prev,
                                   paths=", ".join(paths[:3])),
-                 "exe: " + ", ".join(exes or ["?"]))
+                 translations.fmt("detail_exe", exes=", ".join(exes or ["?"])))
 
 
 def check_execve_suspicious(events=None):
@@ -460,22 +460,21 @@ _URL_RE = re.compile(r"(?i)\bhttps?://([^\s/\"'<>]+)")
 _SUSPECT_TLD = (".tk", ".ml", ".ga", ".cf", ".gq", ".top", ".xyz", ".click",
                 ".work", ".rest", ".onion")
 
-# (pola pada argv, label, severity) — urut dari paling berbahaya
+# (pola pada argv, kunci label i18n, severity) — urut dari paling berbahaya
 _CMD_PATTERNS = [
-    (re.compile(r"(?i)\|\s*(?:ba|da|z|k)?sh\b"), "pipe ke shell", "high"),
-    (re.compile(r"(?i)\b(?:base64|xxd)\b[^|]*\|\s*(?:ba|z)?sh"), "decode lalu eksekusi", "high"),
-    (re.compile(r"(?i)\bnc(?:at)?\b[^\n]*\s-e\b"), "netcat -e (reverse shell)", "high"),
-    (re.compile(r"(?i)\bsocat\b[^\n]*\b(?:exec|system):"), "socat exec (reverse shell)", "high"),
-    (re.compile(r"(?i)\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|z)?sh"), "download lalu eksekusi", "high"),
-    (re.compile(r"(?i)\bawk\b[^\n]*\bsystem\s*\("), "awk system()", "medium"),
-    (re.compile(r"(?i)\bopenssl\b[^\n]*s_client\b[^\n]*-connect"), "openssl s_client", "medium"),
-    (re.compile(r"(?i)\bhistory\s+-c\b|>\s*~?/\.(?:bash|zsh)_history\b"),
-     "hapus jejak history", "medium"),
+    (re.compile(r"(?i)\|\s*(?:ba|da|z|k)?sh\b"), "cmd_pipe_shell", "high"),
+    (re.compile(r"(?i)\b(?:base64|xxd)\b[^|]*\|\s*(?:ba|z)?sh"), "cmd_decode_exec", "high"),
+    (re.compile(r"(?i)\bnc(?:at)?\b[^\n]*\s-e\b"), "cmd_netcat_e", "high"),
+    (re.compile(r"(?i)\bsocat\b[^\n]*\b(?:exec|system):"), "cmd_socat_exec", "high"),
+    (re.compile(r"(?i)\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|z)?sh"), "cmd_download_exec", "high"),
+    (re.compile(r"(?i)\bawk\b[^\n]*\bsystem\s*\("), "cmd_awk_system", "medium"),
+    (re.compile(r"(?i)\bopenssl\b[^\n]*s_client\b[^\n]*-connect"), "cmd_openssl_sclient", "medium"),
+    (re.compile(r"(?i)\bhistory\s+-c\b|>\s*~?/\.(?:bash|zsh)_history\b"), "cmd_history", "medium"),
     (re.compile(r"(?i)\b(?:curl|wget)\b[^\n]*\s(?:-o|--output|-O)\s*\S*(?:/tmp|/dev/shm|/var/tmp|/run)/"),
-     "download ke dir temporer", "medium"),
-    (re.compile(r"(?i)\bchmod\s+[0-7]*x[0-7]*\b[^\n]*/tmp/"), "chmod +x di /tmp", "medium"),
+     "cmd_download_tmp", "medium"),
+    (re.compile(r"(?i)\bchmod\s+[0-7]*x[0-7]*\b[^\n]*/tmp/"), "cmd_chmod_tmp", "medium"),
     (re.compile(r"(?i)\b(?:wget|curl)\b[^\n]*\s(?:-k|--no-check-certificate|--insecure)\b"),
-     "abaikan verifikasi TLS", "low"),
+     "cmd_tls_insecure", "low"),
 ]
 
 
@@ -505,15 +504,16 @@ def check_suspicious_command():
         argv = (e.get("argv") or "").strip()
         if not argv:
             continue
-        for rx, label, sev in _CMD_PATTERNS:
+        for rx, key, sev in _CMD_PATTERNS:
             if rx.search(argv):
                 if best is None or _RANK[sev] > best[0]:
-                    best = (_RANK[sev], sev, label, f"{e.get('comm')}: {argv[:300]}")
+                    best = (_RANK[sev], sev, key, f"{e.get('comm')}: {argv[:300]}")
                 break
     if best:
-        _, sev, label, detail = best
+        _, sev, key, detail = best
         db.add_alert(sev, "suspicious_command",
-                     translations.fmt("alert_suspicious_cmd", label=label), detail)
+                     translations.fmt("alert_suspicious_cmd", label=translations.get(key)),
+                     detail)
 
 
 def check_suspicious_url():
@@ -527,13 +527,13 @@ def check_suspicious_url():
             if not host:
                 continue
             if host in iocs["domains"] or any(rx.search(host) for rx in iocs["regex"]):
-                rank, sev, reason = 4, "high", "cocok threat-intel"
+                rank, sev, reason = 4, "high", "url_reason_ioc"
             elif _valid_ip(host):
-                rank, sev, reason = 3, "high", "URL memakai IP mentah"
+                rank, sev, reason = 3, "high", "url_reason_ip"
             elif host.endswith(_SUSPECT_TLD):
-                rank, sev, reason = 2, "medium", "TLD berisiko tinggi"
+                rank, sev, reason = 2, "medium", "url_reason_tld"
             elif _dga_like(host):
-                rank, sev, reason = 1, "medium", "domain tampak acak (DGA)"
+                rank, sev, reason = 1, "medium", "url_reason_dga"
             else:
                 continue
             if best is None or rank > best[0]:
@@ -541,7 +541,8 @@ def check_suspicious_url():
     if best:
         _, sev, host, reason, detail = best
         db.add_alert(sev, "suspicious_url",
-                     translations.fmt("alert_suspicious_url", host=host, reason=reason), detail)
+                     translations.fmt("alert_suspicious_url", host=host,
+                                      reason=translations.get(reason)), detail)
 
 
 def check_ioc_connection():
@@ -791,7 +792,7 @@ def check_rootcheck(suid=None, modules=None, promisc=None):
     if promisc:
         db.add_alert("high", "promisc_nic",
                      translations.fmt("alert_promisc", ifaces=", ".join(sorted(promisc))),
-                     "IFF_PROMISC aktif")
+                     translations.get("detail_promisc"))
 
 
 # Server/app yang normal tak men-spawn shell; kalau melakukannya = sangat mencurigakan.
