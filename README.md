@@ -237,7 +237,7 @@ Deteksi tambahan ditulis **tanpa mengubah kode** lewat `rules.json` (atau `.yml`
 - `match`: regex; `threshold` (jumlah match minimum), `window` (menit), `severity`, `message`.
 
 **Allowlist** (`allowlist.json`, lihat `allowlist.example.json`) meredam false-positive:
-`{"ips": [...], "procs": [...], "rules": [...], "paths": ["regex", ...]}` — `ips`/`procs`/`rules` exact-match, `paths` regex. Efek: IP di `ips` ditolak `block`, proc di `procs` diabaikan `execve_suspicious`, path di `paths` diabaikan FIM, rule di `rules` tidak pernah alert. Berkas dimuat ulang otomatis saat berubah.
+`{"ips": [...], "procs": [...], "rules": [...], "paths": ["regex", ...]}` — `ips`/`procs`/`rules` exact-match, `paths` regex. Efek: IP di `ips` ditolak `block` **dan tidak memicu alert network** (`ioc_connection`, `portscan`, `conn_spike`), proc di `procs` diabaikan `execve_suspicious`/`suspicious_command`, path di `paths` diabaikan FIM, rule di `rules` tidak pernah alert. Berkas dimuat ulang otomatis saat berubah.
 
 ## Threat-intel & command mencurigakan
 
@@ -253,7 +253,7 @@ Daftar IoC lokal (`iocs.json`, lihat `iocs.example.json`; override via `NW_IOC_F
 {"domains": ["evil.tk"], "ips": ["203.0.113.9"], "regex": ["(?i)\\.(?:top|xyz)$"]}
 ```
 
-`domains`/`ips` exact-match (domain case-insensitive), `regex` diuji ke host. Dimuat ulang otomatis saat berubah. Redam false-positive lewat `allowlist.json` (`procs` untuk `suspicious_command`, `rules` untuk mematikan rule tertentu). **Tanpa `iocs.json`**, `ioc_connection` nonaktif dan `suspicious_url` hanya memakai heuristik (IP mentah/TLD/DGA).
+`domains`/`ips` exact-match (domain case-insensitive), `regex` diuji ke host. Dimuat ulang otomatis saat berubah. Redam false-positive lewat `allowlist.json`: `ips` (alert network untuk IP itu tidak dibuat), `procs` (untuk `suspicious_command`), `paths` (FIM), `rules` (mematikan rule tertentu). **Tanpa `iocs.json`**, `ioc_connection` nonaktif dan `suspicious_url` hanya memakai heuristik (IP mentah/TLD/DGA).
 
 Cakupan tiap jenis IoC (penting agar tidak salah harap):
 

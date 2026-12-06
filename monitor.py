@@ -193,10 +193,11 @@ def check_file_integrity():
 def check_portscan():
     """IP yang tersambung ke > PORTSCAN_MAXPORTS port lokal kita -> suspek scan."""
     net = lc.network()
+    allowed = rules.load_allowlist()["ips"]
     counts = {}
     for r in db._parse(net.get("established") or []):
         home = _host(r["peer"])
-        if home in ("?", "*", "0.0.0.0"):
+        if home in ("?", "*", "0.0.0.0") or home in allowed:
             continue
         counts.setdefault(home, set()).add(r["local"])
     suspects = {h: ps for h, ps in counts.items() if len(ps) > db.PORTSCAN_MAXPORTS}
@@ -225,13 +226,14 @@ def check_sudo_burst():
 def check_conn_spike():
     """Per-IP: jendela kini vs rata-rata harian -> alert bila >> baseline."""
     cur = {}
+    allowed = rules.load_allowlist()["ips"]
     rows = db._execute(
         "SELECT peer FROM network_events WHERE ts >= datetime('now','localtime',?)",
         (f"-{db.BASELINE_MINS} minutes",),
     )
     for (peer,) in rows:
         h = _host(peer)
-        if h in ("?", "*", "0.0.0.0"):
+        if h in ("?", "*", "0.0.0.0") or h in allowed:
             continue
         cur[h] = cur.get(h, 0) + 1
     if not cur:
@@ -396,8 +398,11 @@ def check_ioc_connection():
     ips = rules.load_iocs()["ips"]
     if not ips:
         return
+    allowed = rules.load_allowlist()["ips"]
     for c in db.recent_connections_since(15):
         h = _host(c["peer"])
+        if h in allowed:
+            continue
         if h in ips:
             db.add_alert("high", "ioc_connection",
                          translations.fmt("alert_ioc_conn", ip=h, proc=c.get("proc") or "?"),
@@ -581,4 +586,31 @@ if __name__ == "__main__":
     assert raw.split("@")[-1].split(":")[0] == "evil.tk", "ekstraksi host"
     assert _valid_ip("203.0.113.9") and not _valid_ip("evil.tk")
     print("[ok] monitor.py heuristik command/url valid")
+
+    # allowlist `ips` meredam alert network (ioc_connection) — cek dua arah
+    import tempfile
+    d = tempfile.mkdtemp()
+    db.DB_PATH = os.path.join(d, "t.db")
+    rules.DEFAULT_IOC = os.path.join(d, "iocs.json")
+    rules.DEFAULT_ALLOW = os.path.join(d, "allowlist.json")
+    with open(rules.DEFAULT_IOC, "w") as f:
+        json.dump({"ips": ["203.0.113.9"]}, f)
+    with open(rules.DEFAULT_ALLOW, "w") as f:
+        json.dump({"ips": ["203.0.113.9"]}, f)
+    rules._ioc_cache = rules._allow_cache = (None, None)
+    db.init()
+    db._execute("INSERT INTO network_events(ts,kind,proto,state,local,peer,proc,pid) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (db._now(), "conn", "tcp", "ESTAB", "10.0.0.1:5000",
+                 "203.0.113.9:443", "curl", 7))
+    check_ioc_connection()
+    assert db._execute("SELECT COUNT(*) FROM alerts")[0][0] == 0, \
+        "IP di allowlist tidak boleh memicu ioc_connection"
+    with open(rules.DEFAULT_ALLOW, "w") as f:
+        json.dump({}, f)
+    rules._allow_cache = (None, None)
+    check_ioc_connection()
+    assert db._execute("SELECT COUNT(*) FROM alerts")[0][0] == 1, \
+        "tanpa allowlist IP itu harus memicu alert"
+    print("[ok] monitor.py allowlist ips meredam alert network")
 
