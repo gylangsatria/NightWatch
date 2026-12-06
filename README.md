@@ -251,6 +251,8 @@ Yang dibagikan/tambahan pada container:
 
 Setiap rule punya tag **MITRE ATT&CK** (peta di `db._ATTACK`) yang tampil di kolom ATT&CK halaman `/rules`.
 
+`credential_access` menyimpan **detail per akses** di kolom detail alert (tampil multi-baris di `/alerts`) dengan format `auid=<user> uid=<uid> <proses>(<pid>) -> <file>` — jadi terlihat siapa (audit user) membuka berkas kredensial apa, mis. `auid=1000 uid=0 bash(99) -> /etc/shadow`. Baseline saat start senyap; hanya event baru (berdasarkan nomor urut auditd) yang dialert. Proses di `allowlist.procs` diredam.
+
 Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca). Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu. Bila `NW_WEBHOOK_URL` diisi, setiap alert baru di-POST sebagai JSON `{"text": ...}` ke URL tersebut (Slack/Discord/Telegram/inbound webhook).
 
 Execve terstruktur (`pid`/`ppid`/`comm`/`exe`/`argv`) disimpan ke tabel `exec_events` (retensi `NW_EXEC_RETENTION_DAYS`, default 7 hari), ditampilkan sebagai **process tree** di halaman `/audit`, dan rantai induk tersedia via `/api/exec?pid=<pid>`. Rule watch auditd juga ditulis ke `/etc/audit/rules.d/nightwatch.rules` agar bertahan lintas reboot (butuh root; path default `/etc,/var/spool/cron/crontabs`).

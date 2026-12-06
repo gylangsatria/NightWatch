@@ -573,10 +573,47 @@ def _cred_watch_paths():
     return paths
 
 
+def _parse_cred(lines):
+    """Gabung record SYSCALL+PATH per audit-id -> event baca kredensial.
+
+    Tiap event: auid/uid (siapa), comm/exe (proses apa), pid, paths (file mana).
+    """
+    events = {}
+    for line in lines:
+        m = lc._AUDIT_ID.search(line)
+        if not m:
+            continue
+        seq = int(m.group(2))
+        km = re.match(r"type=(\w+)", line)
+        kname = km.group(1) if km else ""
+        fields = dict(lc._KV.findall(line))
+        ev = events.setdefault(seq, {"seq": seq})
+        if kname == "SYSCALL":
+            for k in ("auid", "uid", "pid", "ppid"):
+                if fields.get(k, "").isdigit():
+                    ev[k] = int(fields[k])
+            ev["comm"] = lc._decode(fields.get("comm", ""))
+            ev["exe"] = lc._decode(fields.get("exe", ""))
+        elif kname == "PATH":
+            name = lc._decode(fields.get("name", ""))
+            if name and name != "(null)":
+                ev.setdefault("paths", []).append(name)
+    return list(events.values())
+
+
+def _cred_line(ev):
+    """Satu baris ringkas: siapa (auid/uid) -> proses apa -> file mana."""
+    who = ev.get("auid", ev.get("uid", "?"))
+    proc = ev.get("comm") or os.path.basename(ev.get("exe") or "") or "?"
+    return (f"auid={who} uid={ev.get('uid', '?')} {proc}({ev.get('pid', '?')}) "
+            f"-> {', '.join(ev.get('paths') or []) or '?'}")
+
+
 def check_credential_access(lines=None):
     """Baca berkas kredensial (auditd watch read `-p r`, key `nw_cred`).
 
     Delta jumlah event vs pemeriksaan sebelumnya -> alert `credential_access`.
+    Detail alert = satu baris per akses: `auid/uid proses(pid) -> file`.
     `lines` bisa di-inject untuk uji tanpa auditd.
     """
     if lines is None:
@@ -594,20 +631,27 @@ def check_credential_access(lines=None):
         if not done:
             return
         lines = lc.run(["ausearch", "-k", "nw_cred", "-ts", "today"], use_sudo=True)
-    count = len(lines)
-    base = db._execute("SELECT value FROM meta WHERE key='cred_count'")
-    prev = int(base[0][0]) if base else None
-    db._execute("INSERT OR REPLACE INTO meta(key,value) VALUES('cred_count',?)", (str(count),))
-    if prev is None or count <= prev:
+    events = _parse_cred(lines)
+    seqs = [e["seq"] for e in events]
+    row = db._execute("SELECT value FROM meta WHERE key='cred_seq'")
+    last = int(row[0][0]) if row else None
+    if last is not None and seqs and max(seqs) < last:   # auditd restart / seq wrap
+        last = None
+    if seqs:
+        db._execute("INSERT OR REPLACE INTO meta(key,value) VALUES('cred_seq',?)",
+                    (str(max(seqs)),))
+    if last is None:                                     # baseline pertama: senyap
         return
     allow = rules.load_allowlist()["procs"]
-    exes = [e for e in sorted({m.group(1) for line in lines[-20:]
-                                for m in [_EXE.search(line)] if m})
-            if os.path.basename(e) not in allow]
+    new = [e for e in events if e["seq"] > last
+           and os.path.basename(e.get("comm") or e.get("exe") or "") not in allow]
+    if not new:
+        return
+    detail = "\n".join(_cred_line(e) for e in new[-10:])
     db.add_alert("high", "credential_access",
-                 translations.fmt("alert_cred", n=count - prev,
+                 translations.fmt("alert_cred", n=len(new),
                                   paths=", ".join(_CRED_PATHS)),
-                 "exe: " + ", ".join(exes or ["?"]))
+                 detail)
 
 
 _PERSIST_DIRS = {
@@ -1203,7 +1247,7 @@ if __name__ == "__main__":
     print("[ok] monitor.py LOLBin patterns valid")
 
     # P1: persistence — baseline senyap, lalu titik autostart baru memicu alert
-    for k in ("persist_inv", "suid_base", "mod_base", "cred_count"):
+    for k in ("persist_inv", "suid_base", "mod_base", "cred_seq"):
         db._execute("DELETE FROM meta WHERE key=?", (k,))
     db._execute("DELETE FROM alerts")
     check_persistence({"systemd": {"/etc/systemd/system/sshd.service"},
@@ -1225,14 +1269,22 @@ if __name__ == "__main__":
     assert {"suid_change", "kernel_module", "promisc_nic"} <= hit, hit
     print("[ok] monitor.py rootcheck (suid/module/promisc) valid")
 
-    # P1: credential access — delta event baca berkas kredensial
+    # P1: credential access — event baru (seq) => detail auid->proc->file
     db._execute("DELETE FROM alerts")
-    check_credential_access(lines=[])
+    db._execute("DELETE FROM meta WHERE key='cred_seq'")
+    base = ['type=SYSCALL msg=audit(1.1:9): auid=4294967295 uid=0 pid=43 comm="cron" exe="/usr/sbin/cron" key="nw_cred"',
+            'type=PATH msg=audit(1.1:9): item=0 name="/etc/shadow" nametype=NORMAL']
+    check_credential_access(lines=base)
     assert db._execute("SELECT COUNT(*) FROM alerts")[0][0] == 0, "baseline cred senyap"
-    check_credential_access(lines=['type=SYSCALL msg=audit(1.1:9): exe="/usr/bin/cat" key="nw_cred"',
-                                   'type=SYSCALL msg=audit(1.1:10): exe="/usr/bin/cat" key="nw_cred"'])
-    assert {r[0] for r in db._execute("SELECT rule FROM alerts")} == {"credential_access"}
-    print("[ok] monitor.py credential_access (delta) valid")
+    check_credential_access(lines=base + [
+        'type=SYSCALL msg=audit(1.1:10): auid=1000 uid=0 pid=42 comm="cat" exe="/usr/bin/cat" key="nw_cred"',
+        'type=PATH msg=audit(1.1:10): item=0 name="/etc/shadow" nametype=NORMAL',
+    ])
+    rows = db._execute("SELECT message,detail FROM alerts WHERE rule='credential_access'")
+    assert len(rows) == 1, rows
+    assert rows[0][0].startswith("1 akses"), rows[0][0]        # 1 event, bukan 2 record
+    assert "auid=1000" in rows[0][1] and "/etc/shadow" in rows[0][1], rows[0][1]
+    print("[ok] monitor.py credential_access (auid->proc->file) valid")
 
     # P1: anomaly — web server men-spawn shell
     db._execute("DELETE FROM alerts")

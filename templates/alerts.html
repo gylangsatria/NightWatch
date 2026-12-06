@@ -31,7 +31,7 @@
         <span class="mt-0.5 text-[10px] uppercase tracking-wide px-2 py-1 h-fit rounded border font-semibold {{ sev.get(a.severity, sev['low']) }}">{{ a.severity }}</span>
         <div class="flex-1 min-w-0">
           <p class="text-sm text-slate-200">{{ a.message }}</p>
-          {% if a.detail %}<p class="text-xs text-slate-500 truncate">{{ a.detail }}</p>{% endif %}
+          {% if a.detail %}<p class="text-xs text-slate-500 whitespace-pre-line break-words">{{ a.detail }}</p>{% endif %}
           <p class="text-[11px] text-slate-600 mt-0.5">rule: <code>{{ a.rule }}</code> · {{ a.ts }}</p>
         </div>
         {% if not a.seen %}
