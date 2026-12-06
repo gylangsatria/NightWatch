@@ -66,14 +66,14 @@
     </div>
     <div class="p-4 overflow-x-auto">
       <table class="w-full text-xs text-left">
-        <thead class="text-slate-500 uppercase text-[10px] tracking-wide">
+        <thead id="disk-head" class="text-slate-500 uppercase text-[10px] tracking-wide">
           <tr>
             {% for h in ((sv.get('disk') or [''])[0]).split() %}
               <th class="py-1 px-2">{{ h }}</th>
             {% endfor %}
           </tr>
         </thead>
-        <tbody class="text-slate-300">
+        <tbody id="disk-body" class="text-slate-300">
           {% for row in (sv.get('disk') or [])[1:] %}
             <tr class="border-t border-slate-800">
               {% for c in row.split(None, 6) %}
@@ -105,6 +105,18 @@
       set('card-who', (d.who || []).length);
       set('who-list', (d.who || []).join('\n'));
       set('who-count', (d.who || []).length + ' ' + {{ t('users_suffix')|tojson }});
+      const disk = d.disk || [];
+      const dh = document.getElementById('disk-head');
+      const db = document.getElementById('disk-body');
+      if (dh && db) {
+        const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+        dh.innerHTML = disk.length
+          ? '<tr>' + disk[0].split(/\s+/).map(h => `<th class="py-1 px-2">${esc(h)}</th>`).join('') + '</tr>'
+          : '';
+        db.innerHTML = disk.slice(1).map(r =>
+          '<tr class="border-t border-slate-800">' + r.split(/\s+/).filter(Boolean)
+            .map(c => `<td class="py-1.5 px-2">${esc(c)}</td>`).join('') + '</tr>').join('');
+      }
     } catch(e){ /* ignore when API is busy */ }
   }
   setInterval(refresh, 10000);

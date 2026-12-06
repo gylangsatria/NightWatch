@@ -118,11 +118,46 @@ def hash_tree(paths, max_bytes=5_000_000):
 
 
 # ========== Summary ==========
+# Filesystem pseudo yang tak perlu ditampilkan di "disk usage".
+_PSEUDO_FS = {"tmpfs", "devtmpfs", "overlay", "squashfs", "ramfs", "efivarfs",
+              "proc", "sysfs", "cgroup", "cgroup2", "devpts", "mqueue",
+              "hugetlbfs", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
+              "configfs", "fusectl", "nsfs", "udev", "shm", "none", "systemd-1",
+              "binfmt_misc", "autofs"}
+
+
+def _filter_df(lines):
+    """Sisakan disk/media nyata dari output `df` (buang tmpfs/overlay/proc/...).
+
+    Block device (/dev/*), jaringan (NFS/CIFS), dan mount media (`/media`,
+    `/mnt`, `/run/media`) dipertahankan; baris header tetap di depan.
+    """
+    if not lines:
+        return []
+    keep = [lines[0]]
+    for ln in lines[1:]:
+        parts = ln.split()
+        if len(parts) < 6:
+            continue
+        fs, mount = parts[0], parts[-1]
+        if fs in _PSEUDO_FS:
+            continue
+        if mount.startswith(("/proc", "/sys", "/dev")) \
+                or mount == "/run" \
+                or (mount.startswith("/run/") and not mount.startswith("/run/media")):
+            continue
+        keep.append(ln)
+    return keep
+
+
 def _disk():
-    """Tampilkan disk HOST bila /hostfs ter-mount, else filesystem container."""
+    """Semua disk/media nyata + usage. Dinamis: mengikuti mount saat perangkat
+    dihubungkan/dilepas. Bila /hostfs (Docker) ter-mount, pakai itu."""
     if os.path.isdir("/hostfs"):
-        return run(["df", "-h", "/hostfs"])
-    return run(["df", "-h", "/", "/home"])
+        host = run(["df", "-hP", "/hostfs"])
+        if len(host) > 1:
+            return host
+    return _filter_df(run(["df", "-hP"]))
 
 
 @cached(5)
@@ -360,3 +395,19 @@ if __name__ == "__main__":
     assert ev[0]["argv"] == "curl -s /tmp/x.sh", ev[0]["argv"]
     assert ev[1]["exe"] == "/tmp/x.sh", ev[1]["exe"]
     print(f"[ok] logcollector _parse_execve valid ({len(ev)} event)")
+
+    df = [
+        "Filesystem      Size  Used Avail Use% Mounted on",
+        "/dev/sdb1       932G  512G  373G  58% /",
+        "/dev/sdb2       512M  6.1M  506M   2% /boot/efi",
+        "/dev/sdc1        15G   10G  5.0G  67% /media/usb",
+        "overlay         932G  512G  373G  58% /var/lib/docker/overlay2/x",
+        "tmpfs           3.2G  1.1M  3.2G   1% /run",
+        "devtmpfs        3.1G     0  3.1G   0% /dev",
+        "proc               0     0     0    - /proc",
+    ]
+    real = _filter_df(df)
+    assert real[0].startswith("Filesystem"), real
+    devs = [l.split()[0] for l in real[1:]]
+    assert devs == ["/dev/sdb1", "/dev/sdb2", "/dev/sdc1"], devs
+    print(f"[ok] logcollector _filter_df valid ({len(devs)} media nyata)")
