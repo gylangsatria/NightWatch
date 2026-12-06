@@ -238,9 +238,18 @@ Yang dibagikan/tambahan pada container:
 | `reverse_shell` | `exec_events` + `network_events` | shell/net-tool (sh/bash/nc/socat/…) punya koneksi keluar ke IP non-loopback |
 | `sudo_burst` | `journalctl -g "sudo:"` | ≥ 15 pemakaian sudo dalam window |
 | `conn_spike` | agregasi `network_events` per IP | lonjakan koneksi > 4× rata-rata harian |
-| `suspicious_command` | `exec_events` (argv) | pipe ke shell, `curl\|wget \| sh`, `nc -e`, download ke `/tmp`, `chmod +x /tmp` |
+| `suspicious_command` | `exec_events` (argv) | pipe ke shell, `curl\|wget \| sh`, `nc -e`, `socat exec:`, `awk system()`, `openssl s_client`, download ke `/tmp`, `chmod +x /tmp`, hapus history |
 | `suspicious_url` | `exec_events` (argv) | URL di command: cocok IoC, host berupa IP mentah, TLD berisiko, domain acak (DGA) |
 | `ioc_connection` | `network_events` peer vs IoC | koneksi keluar ke IP di `iocs.json` |
+| `credential_access` | auditd read watch `-p r` (`nw_cred`) | baca berkas kredensial baru/berubah (`/etc/shadow`, `/etc/sudoers`, `~/.ssh/id_*`) |
+| `persistence` | inventaris `/etc/systemd`, cron, `sudoers.d`, `authorized_keys`, user, `ld.so.preload` | titik autostart **baru** vs baseline |
+| `suid_change` | walk dir penting untuk bit SUID/SGID | biner SUID/SGID baru (atau mode berubah) vs baseline |
+| `kernel_module` | `lsmod` | modul kernel baru dimuat vs baseline |
+| `promisc_nic` | `/sys/class/net/*/flags` | interface dalam mode promiscuous (sniffing) |
+| `suspicious_parent` | `exec_events` (ppid) | web/db/mail server men-spawn shell/net-tool (nginx→bash) |
+| `ransomware_burst` | hasil pass FIM | perubahan file massal (≥ `NW_RANSOM_THRESHOLD`) dalam satu pemindaian |
+
+Setiap rule punya tag **MITRE ATT&CK** (peta di `db._ATTACK`) yang tampil di kolom ATT&CK halaman `/rules`.
 
 Alert di-dedupe via **cooldown** (5 menit per rule + hanya saat belum dibaca). Tandai dibaca lewat halaman `/alerts`; jumlah belum-dibaca tampil sebagai badge merah di menu. Bila `NW_WEBHOOK_URL` diisi, setiap alert baru di-POST sebagai JSON `{"text": ...}` ke URL tersebut (Slack/Discord/Telegram/inbound webhook).
 

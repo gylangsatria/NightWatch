@@ -39,10 +39,13 @@ if command -v auditctl >/dev/null && command -v augenrules >/dev/null; then
 # dikelola NightWatch — jangan edit manual
 -a always,exit -F arch=b64 -S execve -S execveat -F key=nw_exec
 -a always,exit -F arch=b32 -S execve -S execveat -F key=nw_exec
+-w /etc/shadow -p r -k nw_cred
+-w /etc/gshadow -p r -k nw_cred
+-w /etc/sudoers -p r -k nw_cred
 EOF
     root systemctl enable --now auditd >/dev/null 2>&1 || true
     root augenrules --load >/dev/null 2>&1 || true
-    echo "rule auditd execve dipasang (sumber event eksekusi)"
+    echo "rule auditd dipasang (execve + read kredensial)"
 fi
 
 

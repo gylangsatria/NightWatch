@@ -58,6 +58,7 @@ FIM_RETENTION_DAYS = _envint("NW_FIM_RETENTION_DAYS", 30)
 QUARANTINE_DIR     = os.environ.get("NW_QUARANTINE_DIR",
                                     "/var/lib/nightwatch/quarantine")
 MGMT_IPS           = os.environ.get("NW_MGMT_IPS", "")  # IP/CIDR yang selamat saat isolate
+RANSOM_THRESHOLD   = _envint("NW_RANSOM_THRESHOLD", 50)   # perubahan file per pass FIM (indikasi ransomware)
 
 
 def _fim_store():
@@ -666,7 +667,24 @@ def list_actions(limit=100):
 _BUILTIN_RULES = ("new_listening_port", "ssh_bruteforce", "failed_services",
                   "portscan", "file_access", "execve_suspicious", "sudo_burst",
                   "conn_spike", "file_integrity", "reverse_shell",
-                  "suspicious_command", "suspicious_url", "ioc_connection")
+                  "suspicious_command", "suspicious_url", "ioc_connection",
+                  "credential_access", "persistence", "suid_change",
+                  "kernel_module", "promisc_nic", "suspicious_parent",
+                  "ransomware_burst")
+
+# MITRE ATT&CK (technique) per rule — untuk laporan; rule eksternal tanpa tag.
+_ATTACK = {
+    "new_listening_port": "T1049",  "ssh_bruteforce": "T1110",
+    "failed_services": "T1489",     "portscan": "T1046",
+    "file_access": "T1005",         "execve_suspicious": "T1059",
+    "file_integrity": "T1565",      "reverse_shell": "T1059.004",
+    "sudo_burst": "T1548.003",      "conn_spike": "T1071",
+    "suspicious_command": "T1059",  "suspicious_url": "T1071.001",
+    "ioc_connection": "T1071",      "credential_access": "T1552",
+    "persistence": "T1543",         "suid_change": "T1548.001",
+    "kernel_module": "T1547.006",   "promisc_nic": "T1040",
+    "suspicious_parent": "T1059",   "ransomware_burst": "T1486",
+}
 
 
 def rule_stats():
@@ -692,6 +710,7 @@ def rule_stats():
             "severity": row[2],
             "unseen_last": bool(row[3]),
             "external": rule in external,
+            "attack": _ATTACK.get(rule, ""),
         })
     return out
 
@@ -784,5 +803,7 @@ if __name__ == "__main__":
     stats = {s["rule"]: s for s in rule_stats()}
     assert "my_custom" in stats and stats["my_custom"]["external"], stats.keys()
     assert "suspicious_url" in stats and not stats["suspicious_url"]["external"]
-    print("[ok] db.py rule_stats (bawaan + eksternal) valid")
+    assert stats["ransomware_burst"]["attack"] == "T1486" and not stats["ransomware_burst"]["external"]
+    assert stats["my_custom"]["attack"] == ""
+    print("[ok] db.py rule_stats (bawaan + eksternal + ATT&CK) valid")
 

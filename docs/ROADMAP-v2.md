@@ -35,16 +35,21 @@ Sekarang hanya `kill -9` satu PID + block IP manual. Ini yang membuat NightWatch
 
 ## P1 — Deteksi behavioral (ala SentinelOne/Wazuh)
 
+Status: **implementasi inti** — LOLBin/piped exec, persistence baru, credential access,
+rootcheck (SUID/modul/promisc), ransomware burst, anomali parent-child, tag MITRE
+(self-check di `python3 db.py` / `python3 monitor.py`). **Ditunda**: Sigma (YAML→sumber
+log, effort L), rare-process/rare-peer (butuh baseline lebih panjang), on-access fanotify.
+
 | Fitur | Catatan | Sentuh | Effort |
 | --- | --- | --- | --- |
-| **LOLBin / piped exec** (`curl\|bash`, `wget\|sh`, `base64 -d\|sh`) | argv sudah tersimpan → tinggal rule | `monitor.py`, `rules.py` | S |
-| **Persistence**: unit systemd baru, cron baru, `authorized_keys`, `sudoers`, `ld.so.preload`, user baru, shell rc | wajib untuk EDR | `monitor.py`, `logcollector.py` | M |
-| **Credential access**: baca `/etc/shadow`, `~/.ssh/id_*` | auditd read watch (`-p r`) | `monitor.py` | S/M |
-| **Rootkit/host-integrity** (ala rootcheck): hidden proc/port, inventaris+diff suid/sgid, baseline modul kernel, iface promisc, world-writable | nilai tinggi, murah (baca `/proc`, `lsmod`) | `monitor.py` | M |
-| **Ransomware behavior**: mass rename/modify/delete dalam jendela singkat | butuh inotify/fanotify | `monitor.py` | M/L |
-| **Anomali**: rare-process, rare-peer, parent-child aneh (nginx→bash) | perluas pola `conn_spike` | `monitor.py`, `db.py` | M |
-| **MITRE ATT&CK tag** per rule | untuk laporan | `rules.py`, `db.py` | S |
-| **Sigma (YAML)** → map ke sumber log | "deteksi tanpa ubah kode" level SIEM | `rules.py` | L |
+| **LOLBin / piped exec** (`curl\|bash`, `wget\|sh`, `base64 -d\|sh`, socat exec, awk system) | argv sudah tersimpan → rule `suspicious_command` | `monitor.py` | S |
+| **Persistence**: unit systemd baru, cron baru, `authorized_keys`, `sudoers`, `ld.so.preload`, user baru, shell rc | diff inventaris vs baseline (`check_persistence`) | `monitor.py` | M |
+| **Credential access**: baca `/etc/shadow`, `~/.ssh/id_*` | auditd read watch (`-p r`, key `nw_cred`) → `credential_access` | `monitor.py` | S/M |
+| **Rootkit/host-integrity** (ala rootcheck): SUID/SGID baru, modul kernel baru, iface promisc | baca `/proc`/`lsmod`/`/sys` (`check_rootcheck`) | `monitor.py` | M |
+| **Ransomware behavior**: mass modify dalam satu pass FIM | heuristik burst FIM (`ransomware_burst`), belum inotify/fanotify | `monitor.py` | M |
+| **Anomali**: parent-child aneh (nginx→bash, db→shell) | `check_anomaly`; rare-process/rare-peer ditunda | `monitor.py`, `db.py` | M |
+| **MITRE ATT&CK tag** per rule | dipetakan di `db._ATTACK`, tampil di `/rules` | `rules.py`, `db.py` | S |
+| **Sigma (YAML)** → map ke sumber log | ditunda — effort L, butuh logsource translator | `rules.py` | L |
 
 ## P2 — Antimalware
 
