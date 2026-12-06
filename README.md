@@ -4,6 +4,8 @@ Log & security monitoring dashboard berbasis web untuk Linux. Menampilkan kondis
 
 `logcollector.py` mengumpulkan data dari alat/berkas bawaan Linux; `db.py` menyimpan riwayat snapshot ke SQLite dan mengevaluasi aturan alert. Seluruh antarmuka dapat berjalan lokal atau di dalam Docker.
 
+Pertanyaan umum soal pemasangan, konfigurasi, deteksi, dan keamanan ada di **[F.A.Q.md](F.A.Q.md)**.
+
 ---
 
 ## Fitur & sumber data
@@ -294,6 +296,7 @@ db.py             # SQLite (snapshot, riwayat, konfigurasi env) + rule dasar + a
 monitor.py        # Scheduler kontinyu, rule lanjutan, notifikasi webhook, respons aktif
 rules.py          # Loader aturan eksternal (JSON/YAML) + allowlist
 nightwatch.py     # CLI klien tipis (stdlib, via API)
+F.A.Q.md          # pertanyaan umum (instalasi, config, deteksi, keamanan)
 templates/        # Halaman Jinja2 dengan Tailwind CSS
 static/logo.svg   # Logo aplikasi
 static/tailwind.js# Salinan lokal Tailwind (fallback ke CDN bila hilang)
