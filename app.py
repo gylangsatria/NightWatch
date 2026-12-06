@@ -217,6 +217,8 @@ _SETTING_KEYS = {
     "auditd_watch_path": ("NW_AUDITD_WATCH_PATH", db.AUDITD_WATCH_PATH),
     "fim_paths":         ("NW_FIM_PATHS", db.FIM_PATHS),
     "fim_interval":      ("NW_FIM_INTERVAL", str(db.FIM_INTERVAL)),
+    "auto_response":     ("NW_AUTO_RESPONSE", "0"),
+    "mgmt_ips":          ("NW_MGMT_IPS", db.MGMT_IPS),
 }
 
 

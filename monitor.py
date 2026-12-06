@@ -9,10 +9,13 @@ ke tabel `actions`:
   kill  : terminate_proc(pid, name)  -> kill -9
   block : block_ip(ip)               -> iptables -A INPUT -s IP -j DROP
 """
+import hashlib
 import ipaddress
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -72,6 +75,92 @@ def _persist_audit_rules(paths):
         lc.run(["augenrules", "--load"])
 
 
+# ========== Deny-list persisten (IP/proses/path) ==========
+_DENYLIST_FILE = os.environ.get("NW_DENYLIST_FILE",
+                                os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                             "denylist.json"))
+
+
+def _actions_allowed():
+    """Gerbang aksi destruktif: NW_ALLOW_ACTIONS / setelan /settings."""
+    return db.setting("allow_actions",
+                      "1" if os.environ.get("NW_ALLOW_ACTIONS", "0") == "1"
+                      else "0") == "1"
+
+
+def _auto_allowed():
+    """Gerbang auto-response playbook (butuh actions juga aktif)."""
+    return _actions_allowed() and db.setting(
+        "auto_response", os.environ.get("NW_AUTO_RESPONSE", "0")) == "1"
+
+
+def load_denylist():
+    data = rules._load_file(_DENYLIST_FILE)
+    data = data if isinstance(data, dict) else {}
+    return {
+        "ips": set(str(x) for x in data.get("ips") or []),
+        "procs": set(str(x) for x in data.get("procs") or []),
+        "paths": set(str(x) for x in data.get("paths") or []),
+    }
+
+
+def save_denylist(d):
+    """Tulis deny-list (validasi ketat) + simpan untuk reload saat start."""
+    ips = [x for x in sorted(d.get("ips", ())) if _valid_ip(x)]
+    procs = [x for x in sorted(d.get("procs", ())) if re.fullmatch(r"[\w.-]{1,64}", x)]
+    paths = [x for x in sorted(d.get("paths", ())) if os.path.isabs(x)]
+    rules._atomic_write(_DENYLIST_FILE, {"ips": ips, "procs": procs, "paths": paths})
+    return _DENYLIST_FILE
+
+
+def reload_denylist():
+    """Terapkan ulang deny-list setelah start/reboot (iptables runtime hilang)."""
+    if not _actions_allowed():
+        return
+    d = load_denylist()
+    for ip in d["ips"]:
+        block_ip(ip, actor="auto")
+    enforce_denylist_procs(d["procs"])
+
+
+def enforce_denylist_procs(procs):
+    """Bunuh proses di deny-list yang terlihat di exec_events terakhir."""
+    if not procs:
+        return
+    allow = rules.load_allowlist()["procs"]
+    for e in db.recent_exec_events(15):
+        comm = e.get("comm") or ""
+        if comm in procs and comm not in allow:
+            terminate_proc(e["pid"], comm, actor="auto")
+            return
+
+
+# ========== Kill process tree ==========
+def _live_children(pid):
+    pids = []
+    for line in lc.run(["ps", "-o", "pid=", "--ppid", str(pid)], use_sudo=True):
+        line = line.strip()
+        if line.isdigit() and int(line) > 1:
+            pids.append(int(line))
+    return pids
+
+
+def _all_descendants(pid):
+    """Keturunan langsung (ps) + keturunan dari exec_events (15 menit)."""
+    found = set(db.exec_descendants(pid))
+    frontier, seen = [pid], set()
+    while frontier and len(seen) < 64:
+        p = frontier.pop(0)
+        if p in seen:
+            continue
+        seen.add(p)
+        for k in _live_children(p):
+            if k not in seen:
+                found.add(k)
+                frontier.append(k)
+    return sorted(found, reverse=True)   # anak dulu, induk terakhir
+
+
 # ========== Notifikasi webhook (Slack / Discord / Telegram) ==========
 def _send_webhook(text):
     url = db.setting("webhook_url", db.WEBHOOK_URL)
@@ -100,6 +189,48 @@ def notify_new_alerts():
     if rows:
         db._execute(
             "INSERT OR REPLACE INTO meta(key,value) VALUES('last_notified_id',?)",
+            (str(last),),
+        )
+
+
+def react_new_alerts():
+    """Auto-response playbook (allowlist-guarded).
+
+    ssh_bruteforce -> auto-block IP; execve_suspicious -> auto-kill tree;
+    file_integrity pada path denylist -> auto-quarantine. Nonaktif default
+    (NW_AUTO_RESPONSE) dan butuh NW_ALLOW_ACTIONS=1.
+    """
+    if not _auto_allowed():
+        return
+    row = db._execute("SELECT value FROM meta WHERE key='last_response_id'")
+    last = int(row[0][0]) if row else 0
+    rows = db._execute(
+        "SELECT id,rule,detail FROM alerts WHERE id>? ORDER BY id", (last,))
+    allow = rules.load_allowlist()
+    deny = load_denylist()
+    for rid, rule, detail in rows:
+        if rule in allow["rules"]:
+            continue
+        if rule == "ssh_bruteforce":
+            for ip in sorted(set(re.findall(_IPV4, detail or ""))):
+                if _valid_ip(ip) and ip not in allow["ips"]:
+                    block_ip(ip, actor="auto")
+        elif rule == "execve_suspicious":
+            for e in db.recent_exec_events(15):
+                exe = e.get("exe") or ""
+                if re.match(r"^/(?:tmp|dev/shm|var/tmp|run)/", exe) \
+                        and (e.get("comm") or "") not in allow["procs"]:
+                    terminate_proc(e["pid"], e.get("comm") or "?", actor="auto")
+                    break
+        elif rule == "file_integrity" and deny["paths"]:
+            for part in (detail or "").split("; "):
+                path = part.partition(":")[2]
+                if path in deny["paths"]:
+                    quarantine_file(path, actor="auto")
+        last = rid
+    if rows:
+        db._execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('last_response_id',?)",
             (str(last),),
         )
 
@@ -434,22 +565,37 @@ def _iptables_rc(*args):
         return 1
 
 
-def terminate_proc(pid, name="?"):
+def terminate_proc(pid, name="?", tree=True, actor="web"):
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         pid = -1
-    if pid <= 1:                    # 0/1/negatif = init/self, tolak
+    if pid <= 1 or pid == os.getpid():
         result = "pid tidak valid"
     else:
-        out = lc.run(["kill", "-9", str(pid)], use_sudo=True)
-        result = "ok" if not out else "; ".join(out)
-    db.log_action("web", "kill_9", f"{name}({pid})", result)
+        targets = {pid}
+        if tree:
+            targets |= set(_all_descendants(pid))
+        killed = []
+        for p in sorted(targets, reverse=True):     # anak dulu, induk terakhir
+            if p <= 1 or p == os.getpid():
+                continue
+            out = lc.run(["kill", "-9", str(p)], use_sudo=True)
+            if not out:
+                killed.append(p)
+        result = (f"ok ({len(killed)} pid: {killed})"
+                  if killed else "gagal membunuh")
+    db.log_action(actor, "kill_tree" if tree else "kill_9",
+                  f"{name}({pid})", result)
     return result
 
 
-def block_ip(ip):
-    """Tambah DROP ke chain NW_BLOCK agar tidak mengacak rule iptables lain."""
+def block_ip(ip, actor="web"):
+    """Tambah DROP ke chain NW_BLOCK agar tidak mengacak rule iptables lain.
+
+    IP yang berhasil diblokir juga masuk deny-list sehingga diterapkan
+    ulang saat start/reboot (iptables runtime hilang).
+    """
     if not _valid_ip(ip):
         result = "IP tidak valid"
     elif ip in rules.load_allowlist()["ips"]:
@@ -462,11 +608,18 @@ def block_ip(ip):
             _iptables_rc("-A", "INPUT", "-j", _BLOCK_CHAIN)     # sambungkan sekali
         result = "ok" if _iptables_rc("-I", _BLOCK_CHAIN, "1", "-s", ip,
                                       "-j", "DROP") == 0 else "gagal"
-    db.log_action("web", "block_ip", ip, result)
+    if result == "ok":
+        d = load_denylist()
+        d["ips"].add(ip)
+        try:
+            save_denylist(d)
+        except OSError as e:
+            result += f" (gagal simpan denylist: {e})"
+    db.log_action(actor, "block_ip", ip, result)
     return result
 
 
-def unblock_ip(ip):
+def unblock_ip(ip, actor="web"):
     if not _valid_ip(ip):
         result = "IP tidak valid"
     elif not lc.have("iptables"):
@@ -474,8 +627,126 @@ def unblock_ip(ip):
     else:
         result = "ok" if _iptables_rc("-D", _BLOCK_CHAIN, "-s", ip,
                                       "-j", "DROP") == 0 else "rule tidak ditemukan"
-    db.log_action("web", "unblock_ip", ip, result)
+        if result == "ok":
+            d = load_denylist()
+            d["ips"].discard(ip)
+            try:
+                save_denylist(d)
+            except OSError as e:
+                result += f" (gagal simpan denylist: {e})"
+    db.log_action(actor, "unblock_ip", ip, result)
     return result
+
+
+# ========== Karantina file ==========
+def quarantine_file(path, actor="web"):
+    """Pindah file ke NW_QUARANTINE_DIR, chmod 000, catat hash (bisa direstore)."""
+    if not isinstance(path, str) or not os.path.isabs(path) or os.path.islink(path):
+        return "path tidak valid"
+    qdir = os.path.realpath(db.QUARANTINE_DIR)
+    real = os.path.realpath(path)
+    if real == qdir or real.startswith(qdir + os.sep):
+        return "path di dalam karantina"
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return "bukan file biasa"
+        with open(path, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        os.makedirs(qdir, mode=0o700, exist_ok=True)
+        dest = os.path.join(qdir, f"{sha[:12]}_{os.path.basename(path)}")
+        n = 1
+        while os.path.exists(dest):
+            dest = os.path.join(qdir, f"{sha[:12]}_{os.path.basename(path)}.{n}")
+            n += 1
+        shutil.move(path, dest)
+        os.chmod(dest, 0o000)
+    except OSError as e:
+        return f"gagal karantina: {e}"
+    db.quarantine_add(path, dest, sha, stat.S_IMODE(st.st_mode))
+    db.log_action(actor, "quarantine", path, f"ok -> {dest}")
+    return "ok"
+
+
+def restore_quarantine(qid, actor="web"):
+    """Kembalikan file dari karantina (hash harus sama, tujuan belum terisi)."""
+    rec = db.quarantine_get(qid)
+    if not rec:
+        return "id tidak ditemukan"
+    try:
+        os.chmod(rec["q_path"], 0o600)          # 000 tak bisa dibaca bahkan owner
+        with open(rec["q_path"], "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        if sha != rec["sha256"]:
+            return "hash berubah (ditolak)"
+        if os.path.exists(rec["orig_path"]):
+            return "tujuan sudah ada"
+        os.makedirs(os.path.dirname(rec["orig_path"]) or "/", exist_ok=True)
+        shutil.move(rec["q_path"], rec["orig_path"])
+        os.chmod(rec["orig_path"], rec["mode"] or 0o644)
+    except OSError as e:
+        return f"gagal restore: {e}"
+    db.quarantine_mark_restored(qid)
+    db.quarantine_mark_restored(qid)
+    db.log_action(actor, "restore", rec["orig_path"], "ok")
+    return "ok"
+
+
+# ========== Network isolation (panic) ==========
+# ========== Network isolation (panic) ==========
+_ISO_CHAIN = "NW_ISO"
+
+
+def _mgmt_networks():
+    """IP/CIDR yang diperbolehkan saat isolate: env + allowlist."""
+    nets = []
+    for raw in (db.MGMT_IPS, db.setting("mgmt_ips", "")):
+        for item in (raw or "").split(","):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                nets.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                continue
+    for ip in rules.load_allowlist()["ips"]:
+        try:
+            nets.append(ipaddress.ip_network(ip, strict=False))
+        except ValueError:
+            continue
+    seen, out = set(), []
+    for n in nets:
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+def isolate(actor="web"):
+    """Isolasi jaringan: drop semua masuk kecuali loopback + management/allowlist."""
+    if not lc.have("iptables"):
+        return "iptables tidak tersedia"
+    _iptables_rc("-N", _ISO_CHAIN)
+    _iptables_rc("-F", _ISO_CHAIN)
+    _iptables_rc("-A", _ISO_CHAIN, "-i", "lo", "-j", "ACCEPT")
+    _iptables_rc("-A", _ISO_CHAIN, "-m", "conntrack", "--ctstate",
+                 "ESTABLISHED,RELATED", "-j", "ACCEPT")
+    for net in _mgmt_networks():
+        _iptables_rc("-A", _ISO_CHAIN, "-s", str(net), "-j", "ACCEPT")
+    _iptables_rc("-A", _ISO_CHAIN, "-j", "DROP")
+    if _iptables_rc("-C", "INPUT", "-j", _ISO_CHAIN) != 0:
+        _iptables_rc("-I", "INPUT", "1", "-j", _ISO_CHAIN)
+    db.log_action(actor, "isolate", _ISO_CHAIN, "ok")
+    return "ok"
+
+
+def unisolate(actor="web"):
+    if not lc.have("iptables"):
+        return "iptables tidak tersedia"
+    _iptables_rc("-D", "INPUT", "-j", _ISO_CHAIN)
+    _iptables_rc("-F", _ISO_CHAIN)
+    db.log_action(actor, "unisolate", _ISO_CHAIN, "ok")
+    return "ok"
 
 
 def dispatch(action, payload):
@@ -483,11 +754,22 @@ def dispatch(action, payload):
     a = action
     if a == "kill":
         return {"result": terminate_proc(payload.get("pid"),
-                                         payload.get("name", "?"))}
+                                         payload.get("name", "?"),
+                                         tree=payload.get("tree", True))}
     if a == "block":
         return {"result": block_ip(payload.get("ip"))}
     if a == "unblock":
         return {"result": unblock_ip(payload.get("ip"))}
+    if a == "quarantine":
+        return {"result": quarantine_file(payload.get("path"))}
+    if a == "restore":
+        return {"result": restore_quarantine(payload.get("id"))}
+    if a == "isolate":
+        return {"result": isolate()}
+    if a == "unisolate":
+        return {"result": unisolate()}
+    if a == "rollback":
+        return {"result": db.fim_rollback(payload.get("path"))}
     return {"result": f"action tidak dikenal: {a}"}
 
 
@@ -549,6 +831,7 @@ def tick():
     check_suspicious_command()
     check_suspicious_url()
     check_ioc_connection()
+    react_new_alerts()
     notify_new_alerts()
 
 
@@ -566,6 +849,7 @@ def start():
     if _sched_on or os.environ.get("NW_SCHEDULER", "1") == "0":
         return
     _sched_on = True
+    reload_denylist()          # iptables runtime hilang saat reboot
     threading.Thread(target=_loop, daemon=True).start()
     start_stream()
 
@@ -614,3 +898,57 @@ if __name__ == "__main__":
         "tanpa allowlist IP itu harus memicu alert"
     print("[ok] monitor.py allowlist ips meredam alert network")
 
+    # P0: deny-list persisten — validasi ketat saat simpan
+    _DENYLIST_FILE = os.path.join(d, "denylist.json")
+    save_denylist({"ips": ["203.0.113.9", "bukan-ip"],
+                   "procs": ["evil"], "paths": ["/etc/a", "rel/path"]})
+    dl = load_denylist()
+    assert dl == {"ips": {"203.0.113.9"}, "procs": {"evil"},
+                  "paths": {"/etc/a"}}, dl
+    print("[ok] monitor.py denylist valid")
+
+    # P0: karantina + restore roundtrip (tanpa menyentuh file sistem)
+    db.QUARANTINE_DIR = os.path.join(d, "quarantine")
+    fpath = os.path.join(d, "payload.sh")
+    with open(fpath, "w") as fh:
+        fh.write("x")
+    assert quarantine_file(fpath) == "ok"
+    q = db.quarantine_list()[0]
+    assert not os.path.exists(fpath), "file harus pindah"
+    assert os.stat(q["q_path"]).st_mode & 0o777 == 0, "harus chmod 000"
+    assert quarantine_file("rel/path") == "path tidak valid"
+    assert restore_quarantine(q["id"]) == "ok", restore_quarantine(q["id"])
+    with open(fpath) as fh:
+        assert fh.read() == "x"
+    assert db.quarantine_list() == []
+    print("[ok] monitor.py quarantine/restore valid")
+
+    # P0: auto-response playbook — guard aktif + allowlist
+    calls = []
+    _orig_block = block_ip
+    globals()["block_ip"] = lambda ip, actor="web": calls.append((ip, actor)) or "ok"
+    db.set_setting("allow_actions", "1")
+    db.set_setting("auto_response", "1")
+    db._execute("INSERT INTO alerts(ts,severity,rule,message,detail) VALUES(?,?,?,?,?)",
+                (db._now(), "high", "ssh_bruteforce", "brute",
+                 "dari IP: 203.0.113.9"))
+    react_new_alerts()
+    assert ("203.0.113.9", "auto") in calls, calls
+    globals()["block_ip"] = _orig_block
+    db.set_setting("auto_response", "")   # default off lagi (fail-safe)
+    db.set_setting("allow_actions", "")
+    print("[ok] monitor.py playbook guard valid")
+
+    # P0: network isolation — susunan rule iptables (dipalsukan)
+    ipt_calls = []
+    globals()["_iptables_rc"] = lambda *a: ipt_calls.append(a) or 0
+    lc.have = lambda c: True
+    db.MGMT_IPS = "10.0.0.0/8"
+    assert isolate() == "ok"
+    assert ("-A", "NW_ISO", "-j", "DROP") in ipt_calls
+    assert ("-A", "NW_ISO", "-s", "10.0.0.0/8", "-j", "ACCEPT") in ipt_calls
+    assert ("-C", "INPUT", "-j", "NW_ISO") in ipt_calls   # sudah terpasang -> tanpa -I
+    ipt_calls.clear()
+    assert unisolate() == "ok"
+    assert ("-D", "INPUT", "-j", "NW_ISO") in ipt_calls
+    print("[ok] monitor.py isolation valid")

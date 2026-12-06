@@ -31,7 +31,8 @@
           ('sched_seconds', 'set_sched', cfg.defaults.sched_seconds),
           ('fim_interval', 'set_fim_interval', cfg.defaults.fim_interval),
           ('auditd_watch_path', 'set_auditd_paths', cfg.defaults.auditd_watch_path),
-          ('fim_paths', 'set_fim_paths', cfg.defaults.fim_paths)
+          ('fim_paths', 'set_fim_paths', cfg.defaults.fim_paths),
+          ('mgmt_ips', 'set_mgmt_ips', cfg.defaults.mgmt_ips)
       ] %}
       <label class="block">
         <span class="text-xs text-slate-400">{{ t(label) }}</span>
@@ -39,7 +40,7 @@
                class="mt-1 w-full bg-slate-950 border border-slate-800 rounded-md px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500">
       </label>
       {% endfor %}
-      {% for key, label in [('allow_actions','set_allow_actions'),('stream','set_stream')] %}
+      {% for key, label in [('allow_actions','set_allow_actions'),('stream','set_stream'),('auto_response','set_auto_response')] %}
       <label class="block">
         <span class="text-xs text-slate-400">{{ t(label) }}</span>
         <select name="{{ key }}" {{ dis }}

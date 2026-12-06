@@ -196,7 +196,9 @@ STRINGS = {
     "set_auditd_paths":  {"id": "Path watch auditd (pisah koma)", "en": "auditd watch paths (comma)"},
     "set_fim_paths":     {"id": "Path FIM (pisah koma)", "en": "FIM paths (comma)"},
     "set_fim_interval":  {"id": "Interval FIM (detik)", "en": "FIM interval (sec)"},
-
+    "set_auto_response": {"id": "Auto-response playbook", "en": "Auto-response playbook"},
+    "set_mgmt_ips":      {"id": "IP manajemen saat isolate (pisah koma)",
+                          "en": "Management IPs when isolated (comma)"},
     # Pesan alert (di-generate scheduler; bahasa dari NW_LANG)
     "alert_new_port":       {"id": "Port baru terbuka: {proto} :{port}",
                              "en": "New port open: {proto} :{port}"},

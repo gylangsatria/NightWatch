@@ -10,6 +10,7 @@ Alert di-dedupe via cooldown per rule supaya tidak spam.
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 import urllib.request
@@ -54,6 +55,14 @@ FIM_PATHS          = os.environ.get("NW_FIM_PATHS",
 FIM_INTERVAL       = _envint("NW_FIM_INTERVAL", 3600)      # jeda antar pemeriksaan integritas (detik)
 FIM_MAX_BYTES      = _envint("NW_FIM_MAX_BYTES", 5_000_000)
 FIM_RETENTION_DAYS = _envint("NW_FIM_RETENTION_DAYS", 30)
+QUARANTINE_DIR     = os.environ.get("NW_QUARANTINE_DIR",
+                                    "/var/lib/nightwatch/quarantine")
+MGMT_IPS           = os.environ.get("NW_MGMT_IPS", "")  # IP/CIDR yang selamat saat isolate
+
+
+def _fim_store():
+    """Direktori arsip isi file FIM (konten-addressed, dipakai rollback)."""
+    return os.path.join(os.path.dirname(DB_PATH), "fim_store")
 
 # ========== Regex helpers ==========
 _NETIDS = {"tcp", "udp", "udplite", "sctp", "dccp", "u_dgr", "u_str", "raw"}
@@ -134,6 +143,13 @@ def init():
       CREATE TABLE IF NOT EXISTS fim_changes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL, change TEXT, path TEXT, sha256 TEXT);
+      CREATE TABLE IF NOT EXISTS fim_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS quarantine (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL, orig_path TEXT, q_path TEXT, sha256 TEXT,
+        mode INTEGER, restored INTEGER DEFAULT 0);
       CREATE INDEX IF NOT EXISTS ix_ne_ts ON network_events(ts);
       CREATE INDEX IF NOT EXISTS ix_lp_ts ON listening_ports(ts);
       CREATE INDEX IF NOT EXISTS ix_exec_ts ON exec_events(ts);
@@ -481,6 +497,22 @@ def exec_lineage(pid, depth=8):
     return chain
 
 
+def exec_descendants(pid, depth=64):
+    """Semua keturunan pid dari exec_events (bfs) — untuk kill process tree."""
+    out, frontier = [], [pid]
+    while frontier and len(out) < depth:
+        marks = ",".join("?" for _ in frontier)
+        rows = _execute(
+            f"SELECT DISTINCT pid FROM exec_events WHERE ppid IN ({marks}) "
+            "AND ts >= datetime('now','localtime','-15 minutes')",
+            tuple(frontier),
+        )
+        kids = [r[0] for r in rows if r[0] and r[0] != pid and r[0] not in out]
+        out += kids
+        frontier = kids
+    return out
+
+
 def fim_check(paths, max_bytes=None):
     """Bandingkan hash file kini vs baseline. Kembalikan daftar (change, path, sha256).
 
@@ -501,6 +533,28 @@ def fim_check(paths, max_bytes=None):
 
     con = sqlite3.connect(DB_PATH)
     try:
+        store = _fim_store()
+        if current and store:
+            os.makedirs(store, exist_ok=True)
+        prev_hist = {
+            p: s for p, s in _execute(
+                "SELECT h.path, h.sha256 FROM fim_history h "
+                "WHERE h.id=(SELECT MAX(id) FROM fim_history WHERE path=h.path)"
+            )
+        }
+        now, hist_rows = _now(), []
+        for p, f in current.items():
+            if prev_hist.get(p) != f["sha256"]:
+                hist_rows.append((now, p, f["sha256"]))
+            dst = os.path.join(store, f["sha256"])
+            if not os.path.isfile(dst):     # arsip isi utk rollback (lazily)
+                try:
+                    shutil.copyfile(p, dst)
+                except OSError:
+                    pass
+        if hist_rows:
+            con.executemany("INSERT INTO fim_history(ts,path,sha256) VALUES(?,?,?)",
+                            hist_rows)
         con.execute("DELETE FROM file_hashes")
         con.executemany(
             "INSERT INTO file_hashes(path,sha256,size,mtime) VALUES(?,?,?,?)",
@@ -530,6 +584,64 @@ def fim_status():
         "last": row[0][0] if row else None,
         "changes": [{"ts": c[0], "change": c[1], "path": c[2]} for c in changes],
     }
+
+
+def fim_rollback(path):
+    """Kembalikan versi sebelumnya dari arsip FIM (hanya path yang dipantau)."""
+    if not os.path.isabs(path) or os.path.islink(path):
+        return "path tidak valid"
+    rows = _execute("SELECT sha256 FROM fim_history WHERE path=? ORDER BY id DESC",
+                    (path,))
+    if not rows:
+        return "path tidak dipantau FIM"
+    cur = lc._hash_file(path, FIM_MAX_BYTES)
+    cur_sha = cur["sha256"] if cur else None
+    target = next((s for (s,) in rows if s != cur_sha and
+                   re.fullmatch(r"[0-9a-f]{64}", s or "")), None)
+    if not target:
+        return "tidak ada versi sebelumnya"
+    src = os.path.join(_fim_store(), target)
+    if not os.path.isfile(src):
+        return "arsip tidak ditemukan"
+    tmp = path + ".nwrollback"
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, path)
+    except OSError as e:
+        return f"gagal rollback: {e}"
+    _execute("UPDATE file_hashes SET sha256=? WHERE path=?", (target, path))
+    log_action("web", "fim_rollback", path, target[:12])
+    return "ok"
+
+
+def quarantine_add(orig_path, q_path, sha256, mode):
+    _execute(
+        "INSERT INTO quarantine(ts,orig_path,q_path,sha256,mode) VALUES(?,?,?,?,?)",
+        (_now(), orig_path, q_path, sha256, mode),
+    )
+
+
+def quarantine_list():
+    rows = _execute(
+        "SELECT id,ts,orig_path,q_path,sha256,mode FROM quarantine "
+        "WHERE restored=0 ORDER BY id DESC")
+    return [{"id": r[0], "ts": r[1], "orig_path": r[2], "q_path": r[3],
+             "sha256": r[4], "mode": r[5]} for r in rows]
+
+
+def quarantine_get(qid):
+    rows = _execute(
+        "SELECT id,orig_path,q_path,sha256,mode FROM quarantine "
+        "WHERE id=? AND restored=0", (qid,))
+    if not rows:
+        return None
+    r = rows[0]
+    return {"id": r[0], "orig_path": r[1], "q_path": r[2],
+            "sha256": r[3], "mode": r[4]}
+
+
+def quarantine_mark_restored(qid):
+    _execute("UPDATE quarantine SET restored=1 WHERE id=?", (qid,))
 
 
 def log_action(actor, action, target, result):
@@ -640,6 +752,29 @@ if __name__ == "__main__":
     assert len(ch) == 1 and ch[0][0] == "modified", ch
     assert fim_status()["changes"][0]["change"] == "modified"
     print("[ok] db.py FIM baseline/detect valid")
+    # rollback dari arsip FIM: versi baseline ("a") kembali dari fim_store
+    assert fim_rollback(fp) == "ok", fim_rollback(fp)
+    with open(fp) as fh:
+        assert fh.read() == "a", fh.read()
+    assert fim_rollback("/etc/passwd.bukanfim") != "ok"   # path asing ditolak
+    print("[ok] db.py fim_rollback valid")
+
+    # descendants (kill tree): 100 -> 101 -> 102
+    ingest_exec_events([{"seq": 12, "ts": _now(), "pid": 102, "ppid": 101,
+                         "uid": 0, "comm": "sh", "exe": "/bin/sh", "argv": "sh"}])
+    assert exec_descendants(100) == [101, 102], exec_descendants(100)
+    assert exec_descendants(999) == []
+    print("[ok] db.py exec_descendants valid")
+
+    # quarantine (tabel): tambah -> tampil -> tandai restore
+    quarantine_add("/tmp/x", "/q/x", "a" * 64, 0o644)
+    q = quarantine_list()
+    assert len(q) == 1 and q[0]["orig_path"] == "/tmp/x", q
+    assert quarantine_get(q[0]["id"])["mode"] == 0o644
+    quarantine_mark_restored(q[0]["id"])
+    assert quarantine_get(q[0]["id"]) is None
+    print("[ok] db.py quarantine tabel valid")
+
 
     # rule_stats: rule eksternal (rules.json) harus muncul walau belum terpicu
     rules.DEFAULT_RULES = os.path.join(tempfile.mkdtemp(), "rules.json")

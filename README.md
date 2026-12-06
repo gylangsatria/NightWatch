@@ -65,6 +65,12 @@ Tailwind CSS disajikan **lokal** dari `static/tailwind.js` (offline; fallback ke
 | `NW_RULES_FILE` / `NW_ALLOWLIST_FILE` | `rules.json` / `allowlist.json` | berkas aturan eksternal & allowlist (relatif direktori proyek) |
 | `NW_IOC_FILE` | `iocs.json` | daftar threat-intel lokal (`domains`/`ips`/`regex`) |
 | `NW_WEBHOOK_URL` | — | webhook eksternal (Slack/Discord/Telegram/BOT) utk kirim alert |
+| `NW_RULES_FILE` / `NW_ALLOWLIST_FILE` | `rules.json` / `allowlist.json` | berkas aturan eksternal & allowlist (relatif direktori proyek) |
+| `NW_IOC_FILE` | `iocs.json` | daftar threat-intel lokal (`domains`/`ips`/`regex`) |
+| `NW_DENYLIST_FILE` | `denylist.json` | deny-list persisten (`ips`/`procs`/`paths`) — diterapkan ulang saat start |
+| `NW_QUARANTINE_DIR` | `/var/lib/nightwatch/quarantine` | direktori karantina file (chmod 700) |
+| `NW_AUTO_RESPONSE` | `0` | `1` = playbook auto-response aktif (wajib `NW_ALLOW_ACTIONS=1`) |
+| `NW_MGMT_IPS` | — | IP/CIDR manajemen yang selamat saat `isolate` (pisah koma) |
 | `NW_AUDITD_WATCH_PATH` | `/etc,/var/spool/cron/crontabs` | path dipantau auditd (pisah koma); kosong = nonaktif |
 | `NW_AUTH_USER` / `NW_AUTH_PASS` | `admin` / — | Basic auth dashboard; `NW_AUTH_PASS` kosong = auth nonaktif |
 | `NW_ALLOW_ACTIONS` | `0` | `1` = aktifkan kill/block (respons aktif); default nonaktif |
@@ -135,6 +141,9 @@ python3 nightwatch.py alerts --unseen
 python3 nightwatch.py timeline --kind alert
 python3 nightwatch.py events --q ssh
 python3 nightwatch.py search cron
+python3 nightwatch.py block 203.0.113.9   # butuh NW_ALLOW_ACTIONS=1
+python3 nightwatch.py quarantine /tmp/payload.sh
+python3 nightwatch.py isolate             # panic: drop semua kecuali loopback/mgmt
 python3 nightwatch.py block 203.0.113.9   # butuh NW_ALLOW_ACTIONS=1
 ```
 
@@ -271,19 +280,43 @@ Halaman `/settings` mengedit config langsung dari browser:
 
 - **Umum** — webhook URL, interval scheduler, aktifkan aksi, stream event-driven, path watch auditd, path + interval FIM. Disimpan sebagai override di tabel `meta` (dibaca ulang saat runtime, tanpa restart); kosongkan untuk kembali ke nilai env.
 - **Aturan / Allowlist / Threat-intel** — editor JSON untuk `rules.json`, `allowlist.json`, `iocs.json` (validasi server: JSON + regex harus kompilasi; tulis atomik via file sementara).
-
-**Fail-closed**: mengubah dari GUI hanya aktif bila `NW_AUTH_PASS` diisi **dan** `NW_ALLOW_CONFIG_EDIT=1`. Tanpa itu halaman bersifat read-only dan `POST /api/settings/<section>` menolak (403) — mencegah siapa pun melumpuhkan deteksi lewat UI yang terbuka. Baca config (`GET /api/settings`) tetap diizinkan.
-
 ## Respons aktif
 
 Halaman **Events** menampilkan tombol *Kill* per proses (PID) dari snapshot koneksi; **Rules** menampilkan log aksi. Aksi berjalan via `/api/action` dan diaudit ke tabel `actions`:
 
 | Aksi | Perintah | Catatan |
 | --- | --- | --- |
-| `kill` | `kill -9 <pid>` | butuh hak atas proses target |
-| `block` | `iptables -A INPUT -s <ip> -j DROP` | membutuhkan `NET_ADMIN` (cap_add di compose) & `iptables` di image |
+| `kill` | `kill -9 <pid>` + **seluruh keturunannya** | process tree: dari `ps` live + `exec_events` (15 menit); anak dibunuh lebih dulu |
+| `block` / `unblock` | `iptables` chain `NW_BLOCK` | IP yang diblokir **disimpan ke `denylist.json`** dan diterapkan ulang saat start |
+| `quarantine` / `restore` | pindah ke `NW_QUARANTINE_DIR`, `chmod 000`, simpan hash | restore menolak bila hash berubah atau tujuan sudah terisi |
+| `isolate` / `unisolate` | chain `NW_ISO`: drop semua INPUT kecuali loopback, koneksi established, dan `NW_MGMT_IPS`/allowlist | containment insiden; hati-hati — bisa memutus akses remote Anda sendiri |
+| `rollback` | kembalikan file ke versi sebelumnya dari arsip FIM | hanya path yang dipantau FIM; isi diarsipkan konten-addressed di `data/fim_store` |
 
 Ini operasi-destruktif dan menyentuh host langsung (`network_mode: host`) — <b>gunakan hanya untuk tujuan yang disengaja</b>.
+
+### Deny-list persisten
+
+`denylist.json` (`{"ips": [...], "procs": [...], "paths": [...]}`) bertahan lintas reboot: saat start, setiap IP diterapkan ulang ke iptables dan proses di daftar yang masih terlihat di `exec_events` dibunuh (butuh `NW_ALLOW_ACTIONS=1`; procs di allowlist diabaikan). `block`/`unblock` memperbarui berkas ini otomatis.
+
+### Auto-response playbook (default nonaktif)
+
+Set `NW_AUTO_RESPONSE=1` **dan** `NW_ALLOW_ACTIONS=1` untuk mengaktifkan. Playbook berjalan di scheduler, allowlist-guarded, semua aksi actor `auto` di log `actions`:
+
+| Alert | Respons otomatis |
+| --- | --- |
+| `ssh_bruteforce` | block IP sumber (kecuali IP di allowlist) |
+| `execve_suspicious` | kill tree proses yang dieksekusi dari `/tmp|/dev/shm|/var/tmp|/run` (kecuali proc di allowlist) |
+| `file_integrity` | karantina file pada path yang ada di `denylist.json.paths` |
+
+Tanpa kedua env itu playbook tidak pernah berjalan (fail-closed); rule di `allowlist.rules` diabaikan.
+
+**Fail-closed**: mengubah dari GUI hanya aktif bila `NW_AUTH_PASS` diisi **dan** `NW_ALLOW_CONFIG_EDIT=1`. Tanpa itu halaman bersifat read-only dan `POST /api/settings/<section>` menolak (403) — mencegah siapa pun melumpuhkan deteksi lewat UI yang terbuka. Baca config (`GET /api/settings`) tetap diizinkan.
+
+---
+
+## Struktur proyek
+**Fail-closed**: mengubah dari GUI hanya aktif bila `NW_AUTH_PASS` diisi **dan** `NW_ALLOW_CONFIG_EDIT=1`. Tanpa itu halaman bersifat read-only dan `POST /api/settings/<section>` menolak (403) — mencegah siapa pun melumpuhkan deteksi lewat UI yang terbuka. Baca config (`GET /api/settings`) tetap diizinkan.
+
 
 ---
 
@@ -327,5 +360,6 @@ entrypoint.sh     # Set env HOST/PORT lalu jalankan app
 | `/api/timeline[?kind=...]` | linimasa gabungan (kind: `exec`/`net`/`file`/`alert`) |
 | `/api/exec[?pid=...]` | execve terstruktur; `pid` → rantai induk (process tree) |
 | `/api/fim` | status FIM: jumlah file dipantau, scan terakhir, daftar perubahan |
+| `/api/action` (POST) | respons aktif: `kill` (pid), `block`/`unblock` (ip), `quarantine` (path), `restore` (id), `isolate`/`unisolate`, `rollback` (path FIM) |
 | `/api/rules` | status tiap rule (trigger, terakhir) + log aksi respons |
 | `/api/action` (POST) | respons aktif: `{"action":"kill","pid":N}` atau `{"action":"block","ip":"x"}` |

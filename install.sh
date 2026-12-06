@@ -24,6 +24,13 @@ fi
 .venv/bin/pip install -q -r requirements.txt
 echo "venv siap. Jalan manual:  .venv/bin/python app.py   ->  http://127.0.0.1:5000"
 
+# Deny-list persisten (IP/proses/path) & direktori karantina (root).
+if [ ! -f denylist.json ]; then
+    printf '{\n  "ips": [],\n  "procs": [],\n  "paths": []\n}\n' > denylist.json
+    echo "denylist.json dibuat (IP/proses/path yang diblokir & dipaksakan)"
+fi
+root mkdir -p /var/lib/nightwatch/quarantine && root chmod 700 /var/lib/nightwatch/quarantine || true
+
 # Rule auditd execve: sumber argv untuk deteksi command/URL & IoC domain.
 # Tanpa ini auditd hanya menulis record file-watch -> argv selalu kosong.
 if command -v auditctl >/dev/null && command -v augenrules >/dev/null; then
@@ -52,6 +59,7 @@ if command -v systemctl >/dev/null && [ -d /run/systemd/system ]; then
 NW_AUTH_USER=admin
 NW_AUTH_PASS=$pw
 NW_ALLOW_ACTIONS=0
+NW_AUTO_RESPONSE=0
 EOF
         root chmod 600 "$envf"
     fi

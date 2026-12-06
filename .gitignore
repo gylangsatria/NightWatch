@@ -5,3 +5,4 @@ data/
 rules.json
 allowlist.json
 iocs.json
+denylist.json

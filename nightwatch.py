@@ -109,7 +109,11 @@ def cmd_action(cfg, args):
     payload = {"action": args.action, "confirm": "yes"}
     if args.action == "kill":
         payload["pid"] = args.pid
-    else:
+    elif args.action == "restore":
+        payload["id"] = args.id
+    elif hasattr(args, "path") and args.action in ("quarantine", "rollback"):
+        payload["path"] = args.path
+    elif hasattr(args, "ip"):
         payload["ip"] = args.ip
     d = _request(cfg, "/api/action", method="POST", payload=payload)
     print(f"{args.action}: {d.get('result', d)}")
@@ -129,6 +133,18 @@ def main(argv=None):
     e.add_argument("--limit", type=int, default=50); e.set_defaults(fn=cmd_events)
 
     t = sub.add_parser("timeline"); t.add_argument("--kind", default="")
+    k = sub.add_parser("kill"); k.add_argument("pid", type=int)
+    k.set_defaults(fn=cmd_action, action="kill")
+    q = sub.add_parser("quarantine"); q.add_argument("path")
+    q.set_defaults(fn=cmd_action, action="quarantine")
+    r = sub.add_parser("restore"); r.add_argument("id", type=int)
+    r.set_defaults(fn=cmd_action, action="restore")
+    rb = sub.add_parser("rollback"); rb.add_argument("path")
+    rb.set_defaults(fn=cmd_action, action="rollback")
+    iso = sub.add_parser("isolate")
+    iso.set_defaults(fn=cmd_action, action="isolate")
+    uni = sub.add_parser("unisolate")
+    uni.set_defaults(fn=cmd_action, action="unisolate")
     t.add_argument("--limit", type=int, default=50); t.set_defaults(fn=cmd_timeline)
 
     sub.add_parser("rules").set_defaults(fn=cmd_rules)
@@ -141,8 +157,6 @@ def main(argv=None):
     b.set_defaults(fn=cmd_action, action="block")
     u = sub.add_parser("unblock"); u.add_argument("ip")
     u.set_defaults(fn=cmd_action, action="unblock")
-    k = sub.add_parser("kill"); k.add_argument("pid", type=int)
-    k.set_defaults(fn=cmd_action, action="kill")
 
     args = p.parse_args(argv)
     args.fn(_config(args), args)

@@ -43,7 +43,10 @@ if command -v iptables >/dev/null; then
     root iptables -D INPUT -j NW_BLOCK 2>/dev/null || true
     root iptables -F NW_BLOCK 2>/dev/null || true
     root iptables -X NW_BLOCK 2>/dev/null || true
-    echo "chain iptables NW_BLOCK dihapus (bila ada)"
+    root iptables -D INPUT -j NW_ISO 2>/dev/null || true
+    root iptables -F NW_ISO 2>/dev/null || true
+    root iptables -X NW_ISO 2>/dev/null || true
+    echo "chain iptables NW_BLOCK & NW_ISO dihapus (bila ada)"
 fi
 
 if command -v docker >/dev/null && [ -f docker-compose.yml ]; then

@@ -18,6 +18,10 @@ Prinsip: telemetri dulu, baru deteksi, lalu response. Setiap auto-response **waj
 
 ## P0 — Response & remediasi (inti "mengamankan")
 
+Status: **selesai** (kill tree, deny-list persisten, quarantine+restore, auto-response
+playbook, network isolation, rollback FIM — self-check di `python3 db.py` / `python3 monitor.py`).
+## P0 — Response & remediasi (inti "mengamankan")
+
 Sekarang hanya `kill -9` satu PID + block IP manual. Ini yang membuat NightWatch "bertindak".
 
 | Fitur | Kenapa | Sentuh | Effort |
